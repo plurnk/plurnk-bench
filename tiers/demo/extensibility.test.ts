@@ -104,6 +104,9 @@ test("demo: watch plurnk /notifications SSE and forward loop/terminated events t
     });
     watcher.stderr.setEncoding("utf8");
     watcher.stderr.on("data", (chunk: string) => watcherStderr.push(chunk));
+    watcher.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code !== "ABORT_ERR") throw err;
+    });
     t.after(() => watcherAbort.abort());
 
     // Give the watcher up to 3 quick loop runs in case the first fires while Node is still booting.
