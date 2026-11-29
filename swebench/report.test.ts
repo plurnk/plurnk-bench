@@ -166,31 +166,55 @@ test("{§swebench-evaluator} a saved verdict settles a candidate under clean; un
 test("{§swebench-evaluator} the halt rule passes only a clean pass and names what to read otherwise", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "swebench-verdict-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const trial = (name: string, result: unknown, reward?: unknown, loopStatus?: number): string => {
+    const trial = (name: string, result: unknown, reward?: unknown, loopStatus?: number, problem?: { status: number; type: string } | string): string => {
         const path = join(dir, name);
+        mkdirSync(join(path, "artifacts"), { recursive: true });
         mkdirSync(join(path, "verifier"), { recursive: true });
+        writeFileSync(join(path, "artifacts", "model.patch"), "");
         writeFileSync(join(path, "result.json"), JSON.stringify(result));
-        if (reward !== undefined) writeFileSync(join(path, "verifier", "reward.json"), JSON.stringify(reward));
-        if (loopStatus !== undefined) {
+        if (reward !== undefined) {
+            writeFileSync(join(path, "verifier", "reward.json"), JSON.stringify(reward));
+            writeFileSync(join(path, "verifier", "evaluation.json"), JSON.stringify({ state: "finished", exitCode: 0, diagnostics: [], reward }));
+        }
+        if (loopStatus !== undefined || problem !== undefined) {
             mkdirSync(join(path, "agent", "digest"), { recursive: true });
-            writeFileSync(join(path, "agent", "plurnk.json"), JSON.stringify({ schemaVersion: 6, finalStatus: loopStatus }));
-            writeFileSync(join(path, "agent", "digest", "digest.json"), JSON.stringify({ loops: [{ status: loopStatus }] }));
+            const problemRecord = typeof problem === "string" ? { status: loopStatus ?? 503, type: problem } : problem;
+            writeFileSync(join(path, "agent", "plurnk.json"), JSON.stringify({
+                schemaVersion: 6,
+                ...(loopStatus === undefined ? {} : { finalStatus: loopStatus }),
+                ...(problemRecord === undefined ? {} : { problem: problemRecord }),
+            }));
+            writeFileSync(join(path, "agent", "digest", "digest.json"), JSON.stringify({ loops: [{ status: loopStatus ?? problemRecord?.status ?? 503 }] }));
         }
         return path;
     };
     assert.equal(verdictOf(trial("pass", { exception_info: null }, { reward: 1 })), "pass");
     assert.equal(verdictOf(trial("fail", { exception_info: null }, { reward: 0 })), "fail: reward 0");
     const exited = (code: number) => ({ exception_info: { exception_type: "AgentExitError", exception_message: `the client exited ${code}` } });
-    assert.equal(verdictOf(trial("struck", exited(4), { reward: 1 }, 500)), "pass (strike threshold)",
+    assert.equal(verdictOf(trial("struck", exited(4), { reward: 1 }, 500, "https://problems.plurnk.xyz/engine/rails/strike-threshold")), "pass (strike threshold)",
         "the oracle grades the patch; the engine's ending decorates it, so the strict halt reads it and the clean halt runs on");
-    assert.equal(verdictOf(trial("capped", exited(2), undefined, 429)), "fail: turn ceiling exhausted", "a capped loop with no verdict is the model's outcome, not the agent's (#46)");
+    assert.equal(verdictOf(trial("capped", exited(2), undefined, 429, "https://problems.plurnk.xyz/engine/rails/max-turns")), "fail: turn ceiling exhausted", "a capped loop with no verdict is the model's outcome, not the agent's (#46)");
     assert.equal(verdictOf(trial("capped-miss", exited(2), { reward: 0 }, 429)), "fail: reward 0 (turn ceiling exhausted)");
+    const outage = trial("outage-503", exited(4), { reward: 0, empty_patch: 1 }, 503, "https://problems.plurnk.xyz/provider/deepseek/network-failure");
+    assert.equal(verdictOf(outage), "agent: status 503 (provider/deepseek/network-failure)",
+        "a provider network failure halts --halt-on clean even after its empty patch scored reward 0 (#105)");
+    assert.deepEqual([...donePairs(`django__django-11019\t1\t4\t${outage}\t\t${verdictOf(outage)}\n`, "clean")], [],
+        "--resume under clean re-runs an agent-halted provider outage rather than banking its empty-patch 0");
+    assert.deepEqual([...donePairs(`django__django-11019\t1\t4\t${outage}\t\t${verdictOf(outage)}\n`, "pass")], []);
+    assert.equal(verdictOf(trial("provider-429", exited(4), { reward: 0, empty_patch: 1 }, 429, "https://problems.plurnk.xyz/provider/deepseek/rate-limit")),
+        "agent: status 429 (provider/deepseek/rate-limit)", "provider 429 rate-limit exhaustion is an agent failure, not engine turn ceiling");
+    assert.equal(verdictOf(trial("provider-504", exited(4), { reward: 0, empty_patch: 1 }, 504, "https://problems.plurnk.xyz/provider/deepseek/deadline-exceeded")),
+        "agent: status 504 (provider/deepseek/deadline-exceeded)", "provider 504 deadline exhaustion is an agent failure, not engine loop timeout");
+    assert.equal(verdictOf(trial("oneshot-401", exited(4), { reward: 0, empty_patch: 1 }, undefined, { status: 401, type: "https://problems.plurnk.xyz/provider/deepseek/unauthorized" })),
+        "agent: status 401 (provider/deepseek/unauthorized)");
+    assert.equal(verdictOf(trial("outage-solved", exited(4), { reward: 1 }, 503, "https://problems.plurnk.xyz/provider/deepseek/network-failure")),
+        "pass (status 503 (provider/deepseek/network-failure))", "a solved patch remains pass under {§verdicts} while decorating the non-200 ending");
     assert.equal(verdictOf(trial("exited", exited(4))), "agent: AgentExitError: the client exited 4", "an exit with no loop terminal and no verdict is the agent's");
     assert.equal(verdictOf(trial("spawn", { exception_info: { exception_type: "AgentSpawnError", exception_message: "ENOENT" } })), "harness: AgentSpawnError: ENOENT");
     const cancelled = { exception_info: { exception_type: "AgentCancelledError", exception_message: "operator stopped" } };
-    assert.equal(verdictOf(trial("cancelled", cancelled, { reward: 0 })), "fail: reward 0 (externally cancelled)");
-    assert.equal(verdictOf(trial("cancelled-pass", cancelled, { reward: 1 })), "pass (externally cancelled)");
-    assert.equal(verdictOf(trial("cancelled-ungraded", cancelled)), "agent: AgentCancelledError: operator stopped");
+    assert.equal(verdictOf(trial("cancelled", cancelled, { reward: 0 }, 499)), "fail: reward 0 (externally cancelled)");
+    assert.equal(verdictOf(trial("cancelled-pass", cancelled, { reward: 1 }, 499)), "pass (externally cancelled)");
+    assert.equal(verdictOf(trial("cancelled-ungraded", cancelled, undefined, 499)), "agent: AgentCancelledError: operator stopped");
     assert.equal(verdictOf(trial("ungraded", { exception_info: null })), "harness: no verifier verdict");
     assert.equal(verdictOf(join(dir, "missing")), "harness: no result.json");
 });

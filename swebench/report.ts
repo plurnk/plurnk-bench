@@ -291,19 +291,28 @@ export const render = (campaign: { corpus?: string; model?: string | null; servi
     "",
 ].join("\n");
 
-// {§swebench-evaluator} — the loop's halt rule. `pass` is a clean pass; anything else names what to read:
-// `fail` the oracle refused a clean run, `agent` the candidate did not exit cleanly (struck out,
-// cancelled, out of time), `harness` the bench itself left no record or no verdict.
 // {§swebench-evaluator} — the halt rule. The oracle grades the patch, whatever ended the loop:
-// a reward is the verdict, and a loop the engine ended decorates it, so the strict
-// halt still stops to read it while the clean halt runs on. Without a reward, an engine terminal —
-// turn ceiling, strike threshold, cycle, timeout — is the model's outcome, never the agent's (#46).
+// a solved patch (`reward === 1`) is `pass` (decorated when the loop did not exit 200), and an
+// engine behavioral rail (`engine/*`: turn ceiling, strike threshold, cycle, loop timeout) is the
+// model's own trajectory outcome (`fail: ...`), so `--halt-on clean` runs on (#46). Any other
+// `status >= 400` root termination (provider network/rate/auth failure, client failure, uncancelled
+// disconnect) is an `agent: status <N>` failure even when an empty or partial patch scored `reward: 0` (#105).
 const ENGINE_TERMINALS: ReadonlyMap<number, string> = new Map([
     [429, "turn ceiling exhausted"], [500, "strike threshold"], [508, "cycle detected"], [504, "loop timeout"],
 ]);
-const engineTerminal = (trialDir: string): string | null => {
-    const root = json<{ finalStatus?: number }>(join(trialDir, "agent", "plurnk.json"));
-    return root?.finalStatus === undefined ? null : ENGINE_TERMINALS.get(root.finalStatus) ?? null;
+interface RootTerminal { readonly kind: "engine" | "agent"; readonly label: string }
+const rootTerminal = (trialDir: string, externallyCancelled: boolean): RootTerminal | null => {
+    const root = json<{ finalStatus?: number; problem?: { status?: number; type?: string } | null }>(join(trialDir, "agent", "plurnk.json"));
+    const status = root?.finalStatus ?? root?.problem?.status;
+    if (status === undefined || status < 400 || (externallyCancelled && status === 499)) return null;
+    const slug = typeof root?.problem?.type === "string"
+        ? root.problem.type.replace(/^https:\/\/problems\.plurnk\.xyz\//u, "")
+        : undefined;
+    const engineLabel = root?.finalStatus === undefined ? undefined : ENGINE_TERMINALS.get(root.finalStatus);
+    if (engineLabel !== undefined && (slug === undefined || slug.startsWith("engine/"))) {
+        return { kind: "engine", label: engineLabel };
+    }
+    return { kind: "agent", label: slug !== undefined && slug.length > 0 ? `status ${status} (${slug})` : `status ${status}` };
 };
 export const verdictOf = (trialDir: string): string => {
     const result = json<{ exception_info?: { exception_type?: string; exception_message?: string } | null }>(join(trialDir, "result.json"));
@@ -313,15 +322,21 @@ export const verdictOf = (trialDir: string): string => {
     if (ex?.exception_type === "AgentSpawnError") return `harness: ${detail}`;
     const reward = json<{ reward?: number }>(join(trialDir, "verifier", "reward.json"));
     const evaluation = evaluationFailure(json<EvaluationAttempt>(join(trialDir, "verifier", "evaluation.json")));
-    const terminal = engineTerminal(trialDir);
-    const decoration = ex?.exception_type === "AgentCancelledError" ? "externally cancelled" : terminal;
+    const externallyCancelled = ex?.exception_type === "AgentCancelledError";
+    const terminal = rootTerminal(trialDir, externallyCancelled);
+    const decoration = externallyCancelled ? "externally cancelled" : terminal?.label ?? null;
     const details = [decoration, evaluation === null ? null : `evaluator: ${evaluation}`].filter((value) => value !== null);
     const decorated = details.length === 0 ? "" : ` (${details.join("; ")})`;
     if (reward !== null && typeof reward.reward === "number") {
-        return reward.reward === 1 ? `pass${decorated}` : `fail: reward ${reward.reward}${decorated}`;
+        if (reward.reward === 1) return `pass${decorated}`;
+        if (terminal?.kind === "agent") {
+            return `agent: ${terminal.label}${evaluation === null ? "" : ` (evaluator: ${evaluation})`}`;
+        }
+        return `fail: reward ${reward.reward}${decorated}`;
     }
     if (evaluation !== null) return `harness: evaluator: ${evaluation}`;
-    if (terminal !== null) return `fail: ${terminal}`;
+    if (terminal?.kind === "engine") return `fail: ${terminal.label}`;
+    if (terminal?.kind === "agent") return `agent: ${terminal.label}`;
     if (ex !== null) return `agent: ${detail}`;
     return "harness: no verifier verdict";
 };
