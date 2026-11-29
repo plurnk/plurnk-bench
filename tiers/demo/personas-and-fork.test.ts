@@ -49,8 +49,8 @@ test("demo: discovered PERSONA.md governs a delegated child session and survives
             {
                 prompt: [
                     "1. Delegate a child session named `audit-base` using the `auditor` persona to read `service.conf` and report both settings.",
-                    "2. Once `audit-base` replies, fork a branch session named `audit-branch` from `session://audit-base` to answer what `MAX_CONNECTIONS` doubled would be without rereading `service.conf`.",
-                    "3. Report both `audit-base`'s exact reply (preserving its seal token) and `audit-branch`'s doubled value.",
+                    "2. Once `audit-base` replies, send a follow-up message to `session://audit-base` instructing it to fork a branch session named `audit-branch` that answers what `MAX_CONNECTIONS` doubled would be without rereading `service.conf`, and have `audit-base` report `audit-branch`'s answer back to you.",
+                    "3. Report both `audit-base`'s initial reply (preserving its seal token) and `audit-branch`'s doubled value.",
                 ].join("\n"),
                 maxTurns: 18,
             },
