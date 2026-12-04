@@ -13,6 +13,7 @@ import {
     Daemon,
     initializeDemoRepository,
     liveLoop,
+    liveRun,
     liveTest as test,
     liveWorkspace,
     makeMockResponse,
@@ -70,6 +71,7 @@ test("demo: watch plurnk /notifications SSE and forward loop/terminated events t
     t.after(() => new Promise<void>((resolve) => webhookServer.close(() => resolve())));
     const webhookPort = (webhookServer.address() as AddressInfo).port;
 
+    const oracleRun = await liveRun("demo-extend-watch-oracle", { database: false });
     const oracleDb = await openMigrated();
     const oracleHttp = await bindListener();
     const oracleProvider = new Mock({
@@ -80,7 +82,12 @@ test("demo: watch plurnk /notifications SSE and forward loop/terminated events t
             makeMockResponse('plurnk.done({ text: "oracle-three" })'),
         ],
     });
-    const oracleDaemon = new Daemon({ db: oracleDb, provider: oracleProvider, http: oracleHttp });
+    const oracleDaemon = new Daemon({
+        db: oracleDb,
+        provider: oracleProvider,
+        http: oracleHttp,
+        hostPaths: oracleRun.hostPaths,
+    });
     await oracleDaemon.start();
     t.after(async () => {
         await oracleDaemon.stop();

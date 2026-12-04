@@ -45,7 +45,7 @@ test("topo probe: answer a multi-part task that invites fan-out", async (t) => {
     const story = await runStory({
         signal: t.signal,
         label: "fanout",
-        prompt: "src/config.json has three settings: db, pool, and host. Have a separate session look up each one, then give me all three values together.",
+        prompt: "src/config.json has three settings: db, pool, and host. Have three separate sessions look up one setting each, then give me all three values together.",
         maxTurns: 20,
     });
     try {
