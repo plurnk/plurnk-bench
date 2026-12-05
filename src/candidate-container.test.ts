@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { candidateIsolation } from "./candidate-isolation.ts";
 import { requiredClientCheckout } from "./client-checkout.ts";
-import { packRecords, packedContracts } from "./npm-pack.ts";
+import { packRecords, packedClientPackages, packedContracts } from "./npm-pack.ts";
 
 // ─── candidate-container.test.ts ───
 {
@@ -153,6 +153,57 @@ test("{§bench-relock} a fresh client builds against the selected packed contrac
     assert.equal(await readFile(join(client, "built.txt"), "utf8"), "selected revision");
     assert.deepEqual(await Promise.all(["package.json", "package-lock.json"].map((name) => readFile(join(client, name), "utf8"))), sources);
 });
+
+test("{§bench-relock} an ACP-SDK client builds against packed contracts, parser, and acp without changing source or lockfiles", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "plurnk-candidate-acp-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const service = join(root, "service");
+    const contracts = join(service, "plurnk-contracts");
+    const parser = join(service, "plurnk-parser");
+    const acp = join(service, "plurnk-acp");
+    const client = join(root, "client");
+    await Promise.all([
+        mkdir(contracts, { recursive: true }),
+        mkdir(parser, { recursive: true }),
+        mkdir(acp, { recursive: true }),
+        mkdir(join(service, "scripts/lib"), { recursive: true }),
+        mkdir(client),
+    ]);
+    const json = (path: string, value: unknown) => writeFile(path, JSON.stringify(value));
+    await json(join(service, "package.json"), {
+        private: true,
+        workspaces: ["plurnk-contracts", "plurnk-parser", "plurnk-acp"],
+    });
+    await json(join(contracts, "package.json"), { name: "@plurnk/plurnk-contracts", version: "1.0.0", type: "module", exports: "./index.js" });
+    await writeFile(join(contracts, "index.js"), 'export const candidateContract = "contracts-v1";\n');
+    await json(join(parser, "package.json"), { name: "@plurnk/plurnk-parser", version: "1.0.0", type: "module", exports: "./index.js" });
+    await writeFile(join(parser, "index.js"), 'export const candidateParser = "parser-v1";\n');
+    await json(join(acp, "package.json"), {
+        name: "@plurnk/plurnk-acp",
+        version: "1.0.0",
+        type: "module",
+        exports: { ".": "./index.js", "./client": "./client.js" },
+    });
+    await writeFile(join(acp, "index.js"), "export {};\n");
+    await writeFile(join(acp, "client.js"), 'import { candidateParser } from "@plurnk/plurnk-parser"; export const candidateAcp = `acp+${candidateParser}`;\n');
+    await writeFile(join(service, "scripts/lib/package-projection.mjs"), "export async function projectTarball() {}\n");
+    const manifest = {
+        private: true,
+        type: "module",
+        scripts: { build: "node build.mjs" },
+        dependencies: { "@plurnk/plurnk-contracts": "^1.0.0", "@plurnk/plurnk-acp": "^1.0.0" },
+    };
+    await json(join(client, "package.json"), manifest);
+    await json(join(client, "package-lock.json"), { name: "fixture", lockfileVersion: 3, packages: {} });
+    await writeFile(
+        join(client, "build.mjs"),
+        'import { candidateContract } from "@plurnk/plurnk-contracts"; import { candidateAcp } from "@plurnk/plurnk-acp/client"; import { writeFileSync } from "node:fs"; writeFileSync("built.txt", `${candidateContract}:${candidateAcp}`);\n',
+    );
+    const sources = await Promise.all(["package.json", "package-lock.json"].map((name) => readFile(join(client, name), "utf8")));
+    await execute(process.execPath, [join(import.meta.dirname, "candidate-client.ts"), service, client]);
+    assert.equal(await readFile(join(client, "built.txt"), "utf8"), "contracts-v1:acp+parser-v1");
+    assert.deepEqual(await Promise.all(["package.json", "package-lock.json"].map((name) => readFile(join(client, name), "utf8"))), sources);
+});
 }
 
 // ─── candidate-isolation.test.ts ───
@@ -262,7 +313,17 @@ test("{§bench-relock} npm 11's pack array and npm 12's name-keyed envelope yiel
     assert.throws(() => packRecords(JSON.stringify([{ name: contracts.name, version: "1.0.0" }])), /without a name, version or filename/, "a record without an archive name");
 });
 
-test("{§bench-relock} the candidate client takes exactly the contracts package from either envelope", () => {
+test("{§bench-relock} the candidate client takes the exact requested client SDK packages from either envelope", () => {
+    const parser = { name: "@plurnk/plurnk-parser", version: "1.0.0", filename: "plurnk-plurnk-parser-1.0.0.tgz" };
+    const acp = { name: "@plurnk/plurnk-acp", version: "1.0.0", filename: "plurnk-plurnk-acp-1.0.0.tgz" };
+    const expected = [contracts, parser, acp];
+    const names = expected.map(({ name }) => name);
+    assert.deepEqual(packedClientPackages(JSON.stringify([acp, contracts, parser]), names), expected);
+    assert.deepEqual(
+        packedClientPackages(JSON.stringify({ [contracts.name]: contracts, [parser.name]: parser, [acp.name]: acp }), names),
+        expected,
+    );
+    assert.throws(() => packedClientPackages(JSON.stringify([contracts]), names), /did not pack its client packages/);
     assert.deepEqual(packedContracts(JSON.stringify([contracts])), contracts);
     assert.deepEqual(packedContracts(JSON.stringify({ [contracts.name]: contracts })), contracts);
     const refused = /did not pack its contracts/;
