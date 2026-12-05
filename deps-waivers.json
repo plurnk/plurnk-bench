@@ -1,0 +1,32 @@
+{
+    "waivers": {},
+    "ownerVeto": [
+        "@modelcontextprotocol/client",
+        "@modelcontextprotocol/server"
+    ],
+    "watchedFamilies": [
+        "@agentclientprotocol/",
+        "@earendil-works/",
+        "@modelcontextprotocol/"
+    ],
+    "watched": [
+        {
+            "name": "@modelcontextprotocol/client",
+            "requirement": "exact",
+            "resolved": "2.4.0",
+            "verifiedLatest": "2.4.0",
+            "verifiedAt": "2026-12-04",
+            "budgetDays": 14,
+            "why": "MCP v2 client SDK; pinned exact across bench and platform"
+        },
+        {
+            "name": "@modelcontextprotocol/server",
+            "requirement": "exact",
+            "resolved": "2.4.0",
+            "verifiedLatest": "2.4.0",
+            "verifiedAt": "2026-12-04",
+            "budgetDays": 14,
+            "why": "MCP v2 server SDK; pinned exact across bench and platform"
+        }
+    ]
+}
