@@ -15,7 +15,18 @@ export function packRecords(source: string): PackRecord[] {
     });
 }
 
-// The candidate client consumes exactly the platform's contracts package.
+// The candidate client consumes the platform's client SDK packages.
+export function packedClientPackages(source: string, expectedNames: readonly string[]): PackRecord[] {
+    let records: PackRecord[];
+    try { records = packRecords(source); } catch (error) { throw new Error("Candidate platform did not pack its client packages", { cause: error }); }
+    const byName = new Map(records.map((record) => [record.name, record] as const));
+    if (records.length !== expectedNames.length || expectedNames.some((name) => !byName.has(name))) {
+        throw new Error("Candidate platform did not pack its client packages");
+    }
+    return expectedNames.map((name) => byName.get(name)!);
+}
+
+// Historical contracts-only wrapper retained for unit assertions.
 export function packedContracts(source: string): PackRecord {
     let records: PackRecord[];
     try { records = packRecords(source); } catch (error) { throw new Error("Candidate platform did not pack its contracts", { cause: error }); }
