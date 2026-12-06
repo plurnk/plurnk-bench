@@ -62,6 +62,26 @@ test("demo: discovered PERSONA.md governs a delegated child session and survives
         assert.match(result.lastContent, /\b512\b/, "forked branch computed 256 * 2 = 512");
 
         const sessions = await s.daemon.listSessions(s.workspaceId);
+        const refused: string[] = [];
+        for (const sess of sessions.filter((row) => row.origin === "model")) {
+            const loops = await s.db.test_loop_queue_by_session.all<{ id: number }>({ session_id: sess.id });
+            for (const { id } of loops) {
+                const rows = await s.db.test_log_entries_by_loop.all<{
+                    op: string | null;
+                    origin: string;
+                    status_rx: number;
+                    rx: string;
+                }>({ loop_id: id });
+                for (const row of rows) {
+                    if (row.origin === "model" && row.status_rx >= 400) {
+                        const pType = (JSON.parse(row.rx) as { problem?: { type?: string } }).problem?.type?.split("/").slice(-2).join("/") ?? "";
+                        refused.push(`${sess.name}: ${row.op} ${row.status_rx} ${pType}`);
+                    }
+                }
+            }
+        }
+        assert.deepEqual(refused, [], "no model operation was refused or failed in any session");
+
         const delegated = sessions.find((sess) => sess.name === "audit-base" || (sess.kind === "work" && sess.persona === "auditor"));
         assert.ok(delegated, `delegated auditor session exists: ${JSON.stringify(sessions)}`);
         assert.equal(delegated.persona, "auditor", "delegated child persisted persona='auditor'");
