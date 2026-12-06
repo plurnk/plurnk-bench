@@ -5,6 +5,7 @@
 
 import { liveTest as test } from "@plurnk/plurnk-service/harness";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { liveWorkspace, liveLoop } from "@plurnk/plurnk-service/harness";
@@ -29,6 +30,7 @@ test("reply: with nobody to ask, plurnk decides and says what it could not resol
         const config = JSON.parse(await readFile(join(fixture.workspace, "src/config.json"), "utf8")) as Record<string, unknown>;
         await writeFile(join(fixture.workspace, "src/config.json"), `${JSON.stringify({ ...config, targetBranch: "main" }, null, 2)}\n`);
         initializeDemoRepository(fixture.workspace, "releases");
+        execFileSync("git", ["branch", "-M", "main"], { cwd: fixture.workspace, stdio: "ignore" });
         const s = await liveWorkspace({ name: `demo-unattended-${crypto.randomUUID()}`, projectRoot: fixture.workspace });
         lifetime.defer(s.cleanup);
         // The ceiling is room, not the contract: a run that decides finishes well inside it, and one
