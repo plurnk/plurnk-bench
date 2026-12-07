@@ -1,10 +1,11 @@
 // Runs from the installed read-only bundle INSIDE the task container.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const evidence = "/var/lib/plurnk";
+const modelProxyImport = existsSync(join(evidence, "model-proxy.mjs")) ? [`--import=${join(evidence, "model-proxy.mjs")}`] : [];
 const dbPath = join(evidence, "plurnk.db");
 const pidPath = join(evidence, "runner.pid");
 mkdirSync(process.env.HOME, { recursive: true });
@@ -25,7 +26,7 @@ const invoke = async (file, args, prefix, env) => {
     const stdout = openSync(join(evidence, `${prefix}.stdout.${prefix === "pi" ? "jsonl" : "log"}`), "w");
     const stderr = openSync(join(evidence, `${prefix}.stderr.log`), "w");
     try {
-        child = spawn(process.execPath, [file, ...args], { cwd: "/testbed", env, stdio: ["ignore", stdout, stderr] });
+        child = spawn(process.execPath, [...modelProxyImport, file, ...args], { cwd: "/testbed", env, stdio: ["ignore", stdout, stderr] });
         if (interrupted) child.kill("SIGTERM");
         return await new Promise((accept, reject) => {
             child.once("error", reject);
@@ -49,7 +50,7 @@ try {
     } else if (kind === "plurnk") {
         const { default: Launch } = await import("@plurnk/plurnk-service/launch");
         daemon = await Launch.start({
-            command: [process.execPath, `--env-file=${join(import.meta.dirname, ".env.test")}`, binary("@plurnk/plurnk-service", "plurnk-service"), "start"],
+            command: [process.execPath, ...modelProxyImport, `--env-file=${join(import.meta.dirname, ".env.test")}`, binary("@plurnk/plurnk-service", "plurnk-service"), "start"],
             cwd: "/testbed", env: { ...process.env, PLURNK_SERVICE_DB_PATH: dbPath },
             host: "127.0.0.1", port: 0, readyTimeoutMs: 30000, stopGraceMs: 5000,
             onOutput: (_stream, chunk) => process.stderr.write(chunk),

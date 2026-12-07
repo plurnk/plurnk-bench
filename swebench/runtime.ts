@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { benchmarksHome } from "../src/host-paths.ts";
 import { buildCandidateClient } from "../src/candidate-client.ts";
 import { packRecords } from "../src/npm-pack.ts";
+import { isLoopbackHost, loopbackPorts, type ModelProxyRoute } from "./container.ts";
 
 const execute = promisify(execFile);
 const run = async (command: string, args: string[], cwd: string) => (await execute(command, args, { cwd, maxBuffer: 32 * 1024 * 1024 })).stdout;
@@ -182,41 +183,118 @@ const NATIVE_ADAPTER_URLS: Readonly<Record<string, string>> = {
     anthropic: "https://api.anthropic.com",
 };
 
+type RouteCandidateSpec = {
+    readonly provider: string;
+    readonly baseUrl?: string;
+    readonly candidates?: readonly RouteCandidateSpec[];
+};
+
+const collectRouteCandidates = (
+    resolveActiveRoute: (env: NodeJS.ProcessEnv) => RouteCandidateSpec | null,
+    model: string,
+    env: NodeJS.ProcessEnv,
+): RouteCandidateSpec[] => {
+    const merged: NodeJS.ProcessEnv = { ...env, PLURNK_MODEL: model };
+    const primary = resolveActiveRoute(merged);
+    if (!primary) return [];
+    const candidates: RouteCandidateSpec[] = [...(primary.candidates ?? [primary])];
+    if (env.PLURNK_MODEL_CHILD?.trim()) {
+        const child = resolveActiveRoute({ ...env, PLURNK_MODEL: env.PLURNK_MODEL_CHILD.trim() });
+        if (child) candidates.push(...(child.candidates ?? [child]));
+    }
+    return candidates;
+};
+
+const resolveCandidateUrl = (
+    candidate: RouteCandidateSpec,
+    merged: NodeJS.ProcessEnv,
+    lookupProvider: (id: string) => { adapter?: string; api?: string; env?: readonly string[] } | undefined,
+): string | undefined => {
+    const prefix = String(candidate.provider).replaceAll(/[^A-Za-z0-9]/g, "_").toUpperCase();
+    const provider = lookupProvider(candidate.provider);
+    const region = merged.AWS_REGION ?? merged.AWS_DEFAULT_REGION ?? "us-east-1";
+    const nativeUrl = provider?.adapter === "amazon-bedrock"
+        ? `https://bedrock-runtime.${region}.amazonaws.com`
+        : (provider?.adapter ? NATIVE_ADAPTER_URLS[provider.adapter] : undefined);
+    const rawUrl: string | undefined = candidate.baseUrl
+        ?? merged[`PLURNK_PROVIDERS_PROVIDER_${prefix}_BASE_URL`]
+        ?? merged[`${prefix}_BASE_URL`]
+        ?? provider?.api
+        ?? nativeUrl;
+    if (!rawUrl) return undefined;
+    return rawUrl.replaceAll(/\$\{([A-Z0-9_]+)\}/g, (_match: string, name: string) => merged[name] ?? "");
+};
+
 export async function resolveRouteModelUrls(serviceRoot: string, model: string, env: NodeJS.ProcessEnv): Promise<string[]> {
     const require = createRequire(join(serviceRoot, "package.json"));
     const { resolveActiveRoute } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-aliases")).href);
     const { lookupProvider } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-models")).href);
     const merged: NodeJS.ProcessEnv = { ...env, PLURNK_MODEL: model };
-    const route = resolveActiveRoute(merged);
-    if (!route) return [];
-    const prefix = String(route.provider).replaceAll(/[^A-Za-z0-9]/g, "_").toUpperCase();
-    const provider = lookupProvider(route.provider);
-    const region = merged.AWS_REGION ?? merged.AWS_DEFAULT_REGION ?? "us-east-1";
-    const nativeUrl = provider?.adapter === "amazon-bedrock"
-        ? `https://bedrock-runtime.${region}.amazonaws.com`
-        : (provider ? NATIVE_ADAPTER_URLS[provider.adapter] : undefined);
-    const rawUrl: string | undefined = route.baseUrl
-        ?? merged[`PLURNK_PROVIDERS_PROVIDER_${prefix}_BASE_URL`]
-        ?? merged[`${prefix}_BASE_URL`]
-        ?? provider?.api
-        ?? nativeUrl;
-    if (!rawUrl) return [];
-    const expanded = rawUrl.replaceAll(/\$\{([A-Z0-9_]+)\}/g, (_match: string, name: string) => merged[name] ?? "");
-    return [expanded];
+    const urls = new Set<string>();
+    for (const candidate of collectRouteCandidates(resolveActiveRoute, model, env)) {
+        const url = resolveCandidateUrl(candidate, merged, lookupProvider);
+        if (url) urls.add(url);
+    }
+    return [...urls];
+}
+
+export async function resolveRouteModelTransport(
+    serviceRoot: string,
+    model: string,
+    env: NodeJS.ProcessEnv,
+): Promise<{ loopbackPorts: number[]; modelProxies: ModelProxyRoute[] }> {
+    const require = createRequire(join(serviceRoot, "package.json"));
+    const { resolveActiveRoute } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-aliases")).href);
+    const { lookupProvider } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-models")).href);
+    const merged: NodeJS.ProcessEnv = { ...env, PLURNK_MODEL: model };
+    const allUrls: string[] = [];
+    const seenOrigins = new Set<string>();
+    const modelProxies: ModelProxyRoute[] = [];
+    for (const candidate of collectRouteCandidates(resolveActiveRoute, model, env)) {
+        const url = resolveCandidateUrl(candidate, merged, lookupProvider);
+        if (!url) continue;
+        allUrls.push(url);
+        let parsed: URL;
+        try { parsed = new URL(url); } catch { continue; }
+        if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || isLoopbackHost(parsed.hostname)) continue;
+        if (seenOrigins.has(parsed.origin)) continue;
+        seenOrigins.add(parsed.origin);
+        const prefix = String(candidate.provider).replaceAll(/[^A-Za-z0-9]/g, "_").toUpperCase();
+        const configuredCredential = env[`PLURNK_PROVIDERS_PROVIDER_${prefix}_API_KEY_ENV`]?.trim();
+        const catalogCredentials: readonly string[] = lookupProvider(candidate.provider)?.env ?? [];
+        const credentialEnv = configuredCredential
+            ? configuredCredential
+            : (catalogCredentials.find((name: string) => Boolean(env[name])) ?? catalogCredentials[0]);
+        modelProxies.push({
+            upstreamOrigin: parsed.origin,
+            ...(credentialEnv ? { credentialEnv } : {}),
+        });
+    }
+    return {
+        loopbackPorts: loopbackPorts(merged, allUrls),
+        modelProxies,
+    };
 }
 
 export async function plurnkEnvironment(serviceRoot: string, model: string, env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
     const require = createRequire(join(serviceRoot, "package.json"));
     const { resolveActiveRoute } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-aliases")).href);
     const { lookupProvider } = await import(pathToFileURL(require.resolve("@plurnk/plurnk-models")).href);
-    const route = resolveActiveRoute({ ...env, PLURNK_MODEL: model });
-    if (!route) throw new Error("No benchmark model selected");
-    const prefix = route.provider.replaceAll(/[^A-Za-z0-9]/g, "_").toUpperCase();
-    const configuredCredential = env[`PLURNK_PROVIDERS_PROVIDER_${prefix}_API_KEY_ENV`]?.trim();
-    const credentials = configuredCredential ? [configuredCredential] : lookupProvider(route.provider)?.env ?? [];
+    const candidates = collectRouteCandidates(resolveActiveRoute, model, env);
+    if (candidates.length === 0) throw new Error("No benchmark model selected");
+    const prefixes = new Set<string>();
+    const credentials = new Set<string>();
+    for (const candidate of candidates) {
+        const prefix = candidate.provider.replaceAll(/[^A-Za-z0-9]/g, "_").toUpperCase();
+        prefixes.add(`${prefix}_BASE_URL`);
+        const configuredCredential = env[`PLURNK_PROVIDERS_PROVIDER_${prefix}_API_KEY_ENV`]?.trim();
+        for (const cred of (configuredCredential ? [configuredCredential] : lookupProvider(candidate.provider)?.env ?? [])) {
+            credentials.add(cred);
+        }
+    }
     return Object.fromEntries(Object.entries({ ...env, PLURNK_MODEL: model }).filter(([key, value]) =>
         value !== undefined && (/^PLURNK_(?:MODEL(?:_|$)|BASEURL_|PROVIDERS_|SERVICE_|EXECS_)/.test(key)
-            || key === `${prefix}_BASE_URL` || credentials.includes(key))));
+            || prefixes.has(key) || credentials.has(key))));
 }
 
 export async function installedPiRoot(executable: string) {

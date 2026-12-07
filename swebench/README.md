@@ -25,17 +25,16 @@ the same Node runtime for Plurnk and Pi inside the image.
 
 By default, `swebench/run.sh` (`npm run swebench -- ...`) and `swebench/campaign.sh`
 (`npm run ht30 -- ...`) resolve `../plurnk-service` and `../plurnk`, read `PLURNK_MODEL`
-and model aliases from `${XDG_CONFIG_HOME:-$HOME/.config}/plurnk/.env`, derive the
-active route's endpoint host allowlist automatically when `PLURNK_SWEBENCH_MODEL_HOSTS`
-is unset or `[]`, and activate the `docker` group via `sg docker` when needed. To
-override any of these explicitly:
+and model aliases from `${XDG_CONFIG_HOME:-$HOME/.config}/plurnk/.env`, proxy model
+requests from the airgapped `no-network` container over an owner-only Unix socket in
+`/var/lib/plurnk` (keeping raw credentials on the host), and activate the `docker`
+group via `sg docker` when needed. To override any of these explicitly:
 
 ```sh
 export PLURNK_SWEBENCH_SERVICE_ROOT=/path/to/plurnk-service
 export PLURNK_SWEBENCH_CLIENT_ROOT=/path/to/plurnk
 export PLURNK_MODEL="your-model-alias"
 export PLURNK_SWEBENCH_HARBOR_PYTHON="$PWD/.cache/swebench/venv/bin/python"
-export PLURNK_SWEBENCH_MODEL_HOSTS='["your.model.endpoint"]'
 ```
 
 Credentials stay in the invoking environment. `swebench/runtime.ts` builds and
@@ -58,17 +57,12 @@ manifest before using it for a comparison.
 
 `--preflight` checks the container and its execution environment without calling
 a model. The whole candidate—including native file tools and executor discovery—
-runs inside the task container at `/testbed`. Harbor allows only the explicitly
-listed model hosts; empty means no external network and is valid for preflight
-and host-loopback model endpoints (`127.0.0.1:<port>` or `localhost:<port>`),
-which are bridged into container loopback over an owner-only Unix socket in
-`/var/lib/plurnk`. The official verifier remains separate and unchanged.
-
-If Docker's embedded DNS cannot resolve names under the allowlist, set
-`PLURNK_SWEBENCH_RESOLV_CONF` to a resolver file containing DNS servers reachable
-from the container (not a host-loopback stub). Harbor and the candidate receive
-the same read-only snapshot; each trial keeps its private network and allowlist.
-The source and hash are recorded in `candidate-execution.json`.
+runs inside the task container at `/testbed` with `network_mode: "no-network"`.
+Host-loopback model endpoints (`127.0.0.1:<port>` or `localhost:<port>`) and
+remote HTTPS model origins are bridged/proxied over owner-only Unix sockets in
+`/var/lib/plurnk`, terminating TLS and injecting provider credentials on the host
+so API keys never enter the container. The official verifier remains separate and
+unchanged.
 
 Clean source builds are packed and installed into a read-only runtime bundle,
 cached under `~/benchmarks/cache/swebench-runtimes` by source and adapter identity.

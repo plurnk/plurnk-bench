@@ -108,7 +108,7 @@ const runEditGroup = async (
                 `[${kind.form}] the edit landed exactly`,
             );
             const edits = await editForms(s, sessionId);
-            const landed = edits.filter(({ status }) => status < 300);
+            const landed = edits.filter(({ status }) => status === 200 || status === 201);
             assert.equal(landed.length, 1, `[${kind.form}] one landed EDIT: ${JSON.stringify(edits)}`);
             assert.ok(TAUGHT.includes(landed[0].form), `[${kind.form}] authored in a taught form: ${JSON.stringify(edits)}`);
             assert.equal(edits.filter(({ status }) => status >= 400).length, 0, `[${kind.form}] no refused attempt on the way: ${JSON.stringify(edits)}`);
