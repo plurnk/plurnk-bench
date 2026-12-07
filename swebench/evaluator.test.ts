@@ -8,14 +8,15 @@ import { join, dirname, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { loopbackPorts, modelHosts, runContainer, type ContainerRequest } from "./container.ts";
+import { loopbackPorts, remoteModelProxies, runContainer, type ContainerRequest } from "./container.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getSystemErrorName, parseEnv } from "node:util";
+import { gzipSync } from "node:zlib";
 import { readTrialRow, render, summarize, verdictOf } from "./report.ts";
 import { donePairs } from "./plan.ts";
-import { plurnkEnvironment, resolveRouteModelUrls } from "./runtime.ts";
+import { plurnkEnvironment, resolveRouteModelTransport, resolveRouteModelUrls } from "./runtime.ts";
 
 // ─── evaluator.test.ts ───
 {
@@ -145,20 +146,26 @@ test("{§swebench-evaluator} each attempt at one instance gets its own container
 
 // ─── container.test.ts ───
 {
-test("{§swebench-evaluator} egress is explicit, with no-network valid for preflight and host-loopback endpoints", () => {
-    assert.deepEqual(modelHosts({}, true), []);
-    assert.throws(() => modelHosts({}, false), /model endpoint/);
-    assert.deepEqual(modelHosts({ PLURNK_SWEBENCH_MODEL_HOSTS: '["api.example.com"]' }, false), ["api.example.com"]);
+test("{§swebench-evaluator} loopback and remote model routes partition cleanly into socket bridges and host proxies", () => {
     assert.deepEqual(loopbackPorts({ OPENAI_BASE_URL: "http://127.0.0.1:11435/v1" }), [11435]);
     assert.deepEqual(loopbackPorts({ PLURNK_MODEL: "rtx5070", PLURNK_BASEURL_rtx5070: "http://localhost:11435/v1", PLURNK_BASEURL_other: "http://127.0.0.1:9999/v1" }), [11435]);
     assert.deepEqual(loopbackPorts({ PLURNK_MODEL: "remote", PLURNK_BASEURL_rtx5070: "http://127.0.0.1:11435/v1" }), []);
-    assert.deepEqual(modelHosts({ OPENAI_BASE_URL: "http://127.0.0.1:11435/v1" }, false), []);
-    assert.deepEqual(modelHosts({ PLURNK_SWEBENCH_MODEL_HOSTS: '["127.0.0.1", "localhost"]' }, false, ["http://127.0.0.1:11435/v1"]), []);
-    assert.throws(() => modelHosts({ PLURNK_MODEL: "remote", PLURNK_BASEURL_rtx5070: "http://127.0.0.1:11435/v1" }, false), /model endpoint/);
-    assert.throws(() => modelHosts({ OPENAI_BASE_URL: "http://127.0.0.1:11435/v1" }, false, ["https://api.example.com/v1"]), /model endpoint/);
-    for (const value of ['["https://api.example.com"]', '"public"', '[""]', '[3]']) {
-        assert.throws(() => modelHosts({ PLURNK_SWEBENCH_MODEL_HOSTS: value }, false), /host names/);
-    }
+    assert.deepEqual(
+        remoteModelProxies(["https://api.deepseek.com/v1", "https://api.deepseek.com/chat", "http://127.0.0.1:11435/v1"], "DEEPSEEK_API_KEY"),
+        [{ upstreamOrigin: "https://api.deepseek.com", credentialEnv: "DEEPSEEK_API_KEY" }],
+    );
+});
+
+test("{§swebench-evaluator} non-preflight runContainer refuses when neither a loopback port nor a model proxy is configured", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "candidate-missing-route-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await assert.rejects(
+        runContainer({
+            trial: root, runtime: root, repository: root, agent: root,
+            image: "fixture", cpus: 1, memoryMb: 512, preflight: false, argv: ["plurnk"], env: {},
+        }),
+        /loopback port or model proxy route/u,
+    );
 });
 
 test("{§swebench-evaluator} host-loopback model endpoints bridge over an owner-only Unix socket and clean up on exit", async (t) => {
@@ -184,7 +191,7 @@ if (!reply.endsWith("host-loopback-ok")) process.exit(6);
 console.log("bridged=" + reply.split("\\r\\n\\r\\n")[1]);
 `, { mode: 0o755 });
     const request: ContainerRequest = { trial: root, runtime: root, repository: root, agent: root,
-        image: "fixture", cpus: 1, memoryMb: 512, allowedHosts: [],
+        image: "fixture", cpus: 1, memoryMb: 512,
         preflight: false, argv: ["plurnk"], env: { OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } };
     const result = await runContainer(request, { python: executable });
     assert.equal(result.status, 0, await readFile(join(root, "container.stderr.log"), "utf8"));
@@ -212,7 +219,8 @@ setInterval(() => {}, 1000);
 `, { mode: 0o755 });
     const controller = new AbortController();
     const request: ContainerRequest = { trial: root, runtime: root, repository: root, agent: root,
-        image: "fixture", cpus: 1, memoryMb: 512, allowedHosts: ["provider.example"],
+        image: "fixture", cpus: 1, memoryMb: 512,
+        modelProxies: [{ upstreamOrigin: "https://provider.example" }],
         preflight: false, argv: ["plurnk"], env: {} };
     const result = runContainer(request, { python: executable, signal: controller.signal, timeoutMs: 500 });
     for (;;) {
@@ -228,26 +236,66 @@ setInterval(() => {}, 1000);
     assert.equal(await readFile(join(root, "container.stdout.log"), "utf8"), "signals=1\n");
 });
 
-test("{§swebench-evaluator} credentials cross stdin, not files or process arguments", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "candidate-boundary-"));
+test("{§swebench-evaluator} remote model proxy strips raw secrets from container env, enforces per-trial capability tokens, and streams upstream responses over the Unix socket", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "candidate-model-proxy-"));
     t.after(() => rm(root, { recursive: true, force: true }));
+    const observedAuth: string[] = [];
+    const upstream = createServer((req, res) => {
+        observedAuth.push(`${req.url}|${req.headers.authorization ?? ""}|${req.headers["x-goog-api-key"] ?? ""}`);
+        if (req.url?.startsWith("/gzip")) {
+            res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+            res.end(gzipSync("compressed-upstream-ok"));
+            return;
+        }
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end("data: {\"ok\":true}\n\n");
+    });
+    upstream.listen(0, "0.0.0.0");
+    await once(upstream, "listening");
+    t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const upstreamOrigin = `http://0.0.0.0:${upstreamPort}`;
     const executable = join(root, "fixture.mjs");
     await writeFile(executable, `#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 let input = "";
 for await (const part of process.stdin) input += part;
+if (input.includes("real-upstream-secret")) process.exit(5);
 const request = JSON.parse(input);
-if (request.env.PROVIDER_API_KEY !== "fixture-secret") process.exit(5);
-if (process.argv.some((arg) => arg.includes("fixture-secret"))) process.exit(6);
-if (request.resolverConfig !== "/configured/resolv.conf") process.exit(7);
-console.log("received through stdin");
+const token = request.env.PROVIDER_API_KEY;
+if (!token || !token.startsWith("plurnk-proxy-") || request.env.DUPLICATE_SECRET !== undefined) process.exit(6);
+const rewritten = readFileSync(request.agent + "/model-proxy.mjs", "utf8")
+    .replaceAll("/var/lib/plurnk/", request.agent + "/");
+await import("data:text/javascript;base64," + Buffer.from(rewritten).toString("base64"));
+const unauth = await fetch("${upstreamOrigin}/v1/chat/completions", { method: "POST", body: "{}" });
+if (unauth.status !== 403) process.exit(7);
+const authed = await fetch("${upstreamOrigin}/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token },
+    body: '{"model":"fixture"}',
+});
+if (authed.status !== 200 || (await authed.text()) !== 'data: {"ok":true}\\n\\n') process.exit(8);
+const queryAuthed = await fetch("${upstreamOrigin}/gzip?key=" + encodeURIComponent(token));
+if (queryAuthed.status !== 200 || (await queryAuthed.text()) !== "compressed-upstream-ok") process.exit(9);
+console.log("proxied-ok");
 `, { mode: 0o755 });
-    const request: ContainerRequest = { trial: root, runtime: root, repository: root, agent: root,
-        image: "fixture", cpus: 1, memoryMb: 512, allowedHosts: ["provider.example"],
-        preflight: false, argv: ["plurnk"], env: { PROVIDER_API_KEY: "fixture-secret" } };
-    const result = await runContainer(request, { python: executable, resolverConfig: "/configured/resolv.conf" });
-    assert.equal(result.status, 0);
-    assert.equal(await readFile(join(root, "container.stdout.log"), "utf8"), "received through stdin\n");
-    assert.equal(await readFile(join(root, "container.stderr.log"), "utf8"), "");
+    const request: ContainerRequest = {
+        trial: root, runtime: root, repository: root, agent: root,
+        image: "fixture", cpus: 1, memoryMb: 512,
+        modelProxies: [{ upstreamOrigin, credentialEnv: "PROVIDER_API_KEY" }],
+        preflight: false, argv: ["plurnk"],
+        env: { PROVIDER_API_KEY: "real-upstream-secret", DUPLICATE_SECRET: "real-upstream-secret" },
+    };
+    const result = await runContainer(request, { python: executable });
+    assert.equal(result.status, 0, await readFile(join(root, "container.stderr.log"), "utf8"));
+    assert.equal(await readFile(join(root, "container.stdout.log"), "utf8"), "proxied-ok\n");
+    assert.deepEqual(observedAuth, [
+        "/v1/chat/completions|Bearer real-upstream-secret|",
+        "/gzip?key=real-upstream-secret||",
+    ]);
+    assert.equal(existsSync(join(root, "model-proxy-0.sock")), false);
+    assert.equal(existsSync(join(root, "model-proxy.mjs")), false);
 });
 }
 
@@ -433,5 +481,18 @@ test("{§swebench-evaluator} route endpoint URLs resolve from alias overrides, p
     }), [
         "http://127.0.0.1:11435/v1",
     ]);
+    assert.deepEqual(
+        await resolveRouteModelTransport(root, "primary", {
+            PLURNK_MODEL_primary: "deepseek/deepseek-chat",
+            PLURNK_MODEL_CHILD: "local",
+            PLURNK_MODEL_local: "openai/local-model",
+            PLURNK_BASEURL_local: "http://127.0.0.1:11435/v1",
+            DEEPSEEK_API_KEY: "fixture",
+        }),
+        {
+            loopbackPorts: [11435],
+            modelProxies: [{ upstreamOrigin: "https://api.deepseek.com", credentialEnv: "DEEPSEEK_API_KEY" }],
+        },
+    );
 });
 }

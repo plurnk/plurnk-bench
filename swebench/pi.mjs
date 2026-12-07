@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { jobsRoot, loadBenchmarkEnvironment } from "../src/host-paths.ts";
-import { loopbackPorts, modelHosts, runContainer } from "./container.ts";
+import { loopbackPorts, remoteModelProxies, runContainer } from "./container.ts";
 import { installedPiRoot, prepareRuntime } from "./runtime.ts";
 import { capturePatch, dockerImageId, exceptionInfo, prepareRepository, pruneImage, requireDiskRoom, shell, taskPrompt } from "./run.ts";
 
@@ -235,12 +235,8 @@ export async function runPiTrial({ instance, profilePath, preflight = false, sig
     const startHead = prepareRepository(manifest, repository);
     try {
         const routeUrls = [profile.baseUrl ?? model.baseUrl].filter(Boolean);
-        const rawHosts = process.env.PLURNK_SWEBENCH_MODEL_HOSTS;
-        const hostEnv = (!rawHosts || rawHosts === "[]") && routeUrls.length > 0
-            ? { ...process.env, PLURNK_SWEBENCH_MODEL_HOSTS: JSON.stringify([...new Set(routeUrls.map((u) => new URL(u).hostname).filter((h) => h !== "127.0.0.1" && h !== "localhost"))]) }
-            : process.env;
-        const allowedHosts = modelHosts(hostEnv, preflight, routeUrls);
         const loopback = preflight ? [] : loopbackPorts({}, routeUrls);
+        const modelProxies = preflight ? [] : remoteModelProxies(routeUrls, credential ?? undefined, credential ? process.env[credential] : undefined);
         const runtime = await prepareRuntime({ kind: "pi", piRoot: await installedPiRoot(profile.executable), version });
         json(join(trialDir, "runtime.json"), runtime.provenance);
         const agentDir = join(trialDir, "agent");
@@ -260,7 +256,7 @@ export async function runPiTrial({ instance, profilePath, preflight = false, sig
         const result = await runContainer({
             trial: trialDir, runtime: runtime.path, repository, agent: agentDir,
             image: imageId, cpus: manifest.environment.cpus, memoryMb: manifest.environment.memoryMb,
-            allowedHosts, loopbackPorts: loopback, preflight, argv: preflight ? ["pi", "--preflight"] : ["pi", ...argv],
+            loopbackPorts: loopback, modelProxies, preflight, argv: preflight ? ["pi", "--preflight"] : ["pi", ...argv],
             env: { ...(credential && process.env[credential] ? { [credential]: process.env[credential] } : {}),
                 ...(credential === LOCAL_CREDENTIAL ? { [LOCAL_CREDENTIAL]: "local" } : {}),
                 PI_CODING_AGENT_DIR: "/var/lib/plurnk/config", PI_TELEMETRY: "0",

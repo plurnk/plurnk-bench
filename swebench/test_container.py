@@ -1,45 +1,13 @@
 import tempfile
 import unittest
 import logging
-import hashlib
-import json
 from pathlib import Path
 
-from swebench.container import EnvironmentFormatter, candidate_argv, candidate_shell_command, configuration, provisioning_command, resolver_configuration
-from swebench.oracle import inject_eval_fixes, install_harness_fixes
+from swebench.container import EnvironmentFormatter, candidate_argv, candidate_shell_command, configuration, provisioning_command
+from swebench.oracle import install_harness_fixes
 
 
 class ContainerContract(unittest.TestCase):
-    def test_resolver_override_is_opt_in_and_cannot_change_trial_networks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.assertEqual(resolver_configuration(root, ""), ([], None))
-            source = root / "operator-resolv.conf"
-            content = b"nameserver 192.0.2.53\noptions timeout:2\n"
-            source.write_bytes(content)
-            files, provenance = resolver_configuration(root, str(source))
-            self.assertEqual(provenance, {"source": str(source), "sha256": hashlib.sha256(content).hexdigest()})
-            self.assertEqual(len(files), 1)
-            overlay = json.loads(files[0].read_text())
-            self.assertEqual(set(overlay), {"services"})
-            self.assertEqual(set(overlay["services"]), {"main", "harbor-docker-egress-control-sidecar"})
-            for service in overlay["services"].values():
-                self.assertEqual(set(service), {"volumes"})
-                mount, = service["volumes"]
-                self.assertEqual(mount, {"type": "bind", "source": str(root / "resolv.conf"),
-                                         "target": "/etc/resolv.conf", "read_only": True})
-                self.assertEqual(Path(mount["source"]).read_bytes(), content)
-            source.write_text("nameserver 198.51.100.53\n")
-            self.assertEqual((root / "resolv.conf").read_bytes(), content, "the trial retains its initial configuration")
-
-    def test_invalid_resolver_file_fails_before_startup(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with self.assertRaisesRegex(ValueError, "resolver configuration must be a file"):
-                resolver_configuration(root, directory)
-            with self.assertRaises(FileNotFoundError):
-                resolver_configuration(root, str(root / "missing"))
-
     def test_backend_failures_are_visible_without_environment_secrets(self):
         record = logging.LogRecord("backend", logging.WARNING, "backend.py", 42,
                                    "Teardown failed after exec TOKEN=%s: network unavailable", ("fixture-private-token",), None)
@@ -48,9 +16,9 @@ class ContainerContract(unittest.TestCase):
         self.assertIn("network unavailable", message)
         self.assertNotIn("fixture-private-token", message)
 
-    def test_mounts_are_explicit_and_runtime_is_read_only(self):
+    def test_mounts_are_explicit_runtime_is_read_only_and_every_container_is_no_network(self):
         with tempfile.TemporaryDirectory() as root:
-            request = {"allowedHosts": ["api.example.com"]}
+            request = {"modelProxyOrigins": ["https://api.example.com"]}
             for name in ("runtime", "repository", "agent"):
                 path = Path(root) / name
                 path.mkdir()
@@ -64,9 +32,13 @@ class ContainerContract(unittest.TestCase):
             self.assertEqual([m["target"] for m in mounts], ["/opt/plurnk", "/testbed", "/var/lib/plurnk", "/usr/local/bin/node"])
             self.assertEqual([m["read_only"] for m in mounts], [True, False, False, True])
             self.assertEqual(mounts[-1]["source"], str(node))
-            self.assertEqual(policy, {"network_mode": "allowlist", "allowed_hosts": ["api.example.com"]})
-            request["allowedHosts"] = []
-            with self.assertRaisesRegex(ValueError, "explicit model-host"):
+            self.assertEqual(policy, {"network_mode": "no-network", "allowed_hosts": []})
+            for bad_origins in ([""], [123], "https://api.example.com"):
+                request["modelProxyOrigins"] = bad_origins
+                with self.assertRaisesRegex(ValueError, "modelProxyOrigins"):
+                    configuration(request)
+            request["modelProxyOrigins"] = []
+            with self.assertRaisesRegex(ValueError, "loopback port or host Unix-socket model proxy"):
                 configuration(request)
             request["loopbackPorts"] = [11435]
             self.assertEqual(configuration(request)[1], {"network_mode": "no-network", "allowed_hosts": []})
@@ -76,7 +48,7 @@ class ContainerContract(unittest.TestCase):
                     configuration(request)
             del request["loopbackPorts"]
             request["preflight"] = True
-            self.assertEqual(configuration(request)[1]["network_mode"], "no-network")
+            self.assertEqual(configuration(request)[1], {"network_mode": "no-network", "allowed_hosts": []})
             self.assertIn("chown -R plurnk:plurnk /testbed", provisioning_command({"argv": ["plurnk"]}))
             self.assertIn("chown -R $(id -u):$(id -g) /testbed", provisioning_command({"argv": ["pi"]}))
             self.assertIn("rm -rf /root/.cache", provisioning_command({"argv": ["pi"]}))
@@ -90,6 +62,10 @@ class ContainerContract(unittest.TestCase):
             self.assertEqual(
                 candidate_argv({"argv": ["pi"], "loopbackPorts": [11435]}),
                 ["/opt/plurnk/bin/node", "--import=/var/lib/plurnk/loopback.mjs", "/opt/plurnk/runner.mjs", "pi"],
+            )
+            self.assertEqual(
+                candidate_argv({"argv": ["plurnk"], "modelProxyOrigins": ["https://api.example.com"]}),
+                ["/opt/plurnk/bin/node", "--import=/var/lib/plurnk/model-proxy.mjs", "/opt/plurnk/runner.mjs", "plurnk"],
             )
 
     def test_oracle_fixes_guard_container_listing_airgap_and_local_httpbin(self):

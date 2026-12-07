@@ -72,7 +72,7 @@ configuration cascade.
        --attempts 1 --jobs 7
    ```
 
-   If Docker's embedded DNS stub cannot resolve external provider hosts inside Harbor's private bridge network, pass `PLURNK_SWEBENCH_RESOLV_CONF=/path/to/resolv.conf` (containing reachable resolvers such as `8.8.8.8` / `1.1.1.1`). Inspect a Plurnk campaign with `node swebench/report.ts <campaign-dir>`.
+   Inspect a Plurnk campaign with `node swebench/report.ts <campaign-dir>`.
 
 ## DeepSWE smoke
 

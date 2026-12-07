@@ -29,7 +29,7 @@ async function fixture(kind) {
     await writeFile(join(repository, "native.txt"), "fixture seed\n");
     shell("git", ["-C", repository, "add", "native.txt"]);
     return { trial, runtime, repository, agent, image: dockerImageId(image), cpus: 2, memoryMb: 4096,
-        allowedHosts: ["example.com"], preflight: false, env: {},
+        modelProxies: [{ upstreamOrigin: "https://model.example.test" }], preflight: false, env: {},
         argv: kind === "plurnk" ? candidateArgv("/testbed", 60, "Run the deterministic adapter check.", 8)
             : ["pi", ...piArguments({ provider: "openrouter", model: "fixture", effort: "high" }, "/var/lib/plurnk/sessions",
                 "Run the deterministic adapter check.", "/opt/plurnk/pi-extension.mjs")],
@@ -47,7 +47,7 @@ for (const kind of ["plurnk", "pi"]) test(`{§swebench-evaluator} installed ${ki
     t.after(() => { server.closeAllConnections(); server.close(); });
     const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
     const result = await runContainer({
-        ...request, allowedHosts: [], env: { FIXTURE_HOST_BASE_URL: baseUrl, OPENAI_BASE_URL: baseUrl },
+        ...request, modelProxies: [], env: { FIXTURE_HOST_BASE_URL: baseUrl, OPENAI_BASE_URL: baseUrl },
     }, { signal: t.signal, timeoutMs: 120000 });
     assert.equal(result.status, 0, await readFile(join(trial, "container.stderr.log"), "utf8"));
     assert.equal((await readFile(join(repository, "native.txt"), "utf8")).trim(), "native edited");
@@ -79,7 +79,7 @@ test("{§swebench-evaluator} installed runtime preflight uses the task toolchain
     await mkdir(agent);
     prepareRepository({ environment: { image } }, repository);
     const result = await runContainer({ trial, repository, agent, runtime: process.env.PLURNK_BENCH_PLURNK_RUNTIME,
-        image: dockerImageId(image), cpus: 1, memoryMb: 512, allowedHosts: [], preflight: true,
+        image: dockerImageId(image), cpus: 1, memoryMb: 512, preflight: true,
         argv: ["plurnk", "--preflight"], env: {},
     }, { signal: t.signal, timeoutMs: 45000 });
     assert.equal(result.status, 0, await readFile(join(trial, "container.stderr.log"), "utf8"));
@@ -118,27 +118,17 @@ test("{§swebench-evaluator} cancellation drains only its candidate and preserve
     assert.ok(requests.every((request) => containers(request)), "both trial containers are running");
     const peers = await Promise.all(requests.map(async (request) => {
         const members = JSON.parse(shell("docker", ["inspect", ...containers(request).split("\n")]));
-        const main = members.find((member) => member.Config.Labels["com.docker.compose.service"] === "main");
-        const sidecar = members.find((member) => member.Config.Labels["com.docker.compose.service"] === "harbor-docker-egress-control-sidecar");
-        const networks = Object.entries(sidecar.NetworkSettings.Networks);
-        assert.equal(networks.length, 1);
-        const [network, details] = networks[0];
-        assert.notEqual(network, "bridge", "the candidate does not join Docker's shared bridge");
-        assert.equal(main.HostConfig.NetworkMode, `container:${sidecar.Id}`, "the candidate shares the filtered namespace");
+        assert.equal(members.length, 1, "no egress sidecar container is spawned");
+        const [main] = members;
+        assert.equal(main.HostConfig.NetworkMode, "none", "every candidate container runs in kernel no-network isolation");
         const { port } = JSON.parse(await readFile(join(request.agent, "fixture.endpoint.json"), "utf8"));
-        return { main: main.Id, network, address: details.IPAddress, port };
+        return { main: main.Id, port };
     }));
-    assert.notEqual(peers[0].network, peers[1].network, "trials own different networks");
-    for (const [index, peer] of peers.entries()) {
-        const other = peers[1 - index];
+    for (const peer of peers) {
         shell("docker", ["exec", peer.main, "/opt/plurnk/bin/node", "--input-type=module", "-e", `
             import assert from "node:assert/strict";
             assert.equal(await (await fetch("http://127.0.0.1:${peer.port}/isolation-check")).text(), "trial-listener");
-            for (const headers of [{}, { host: "example.com" }]) {
-                await assert.rejects(fetch("http://${other.address}:${other.port}/isolation-check", {
-                    headers, signal: AbortSignal.timeout(4000),
-                }));
-            }
+            await assert.rejects(fetch("https://example.com", { signal: AbortSignal.timeout(4000) }));
         `]);
     }
     controllers[0].abort();
@@ -159,7 +149,7 @@ test("{§swebench-evaluator} cancellation drains only its candidate and preserve
     for (const request of requests) await rm(request.trial, { recursive: true });
 });
 
-for (const mode of ["allowlist", "none"]) test(`{§swebench-evaluator} Harbor enforces ${mode} for hostnames and direct IPs`, {
+test("{§swebench-evaluator} Harbor enforces no-network for hostnames and direct IPs while proxying the configured model origin over the host Unix socket", {
     skip: !process.env.PLURNK_BENCH_PLURNK_RUNTIME, timeout: 60000,
 }, async (t) => {
     const parent = join(benchmarksHome(), "jobs", "adapter-tests");
@@ -173,13 +163,12 @@ for (const mode of ["allowlist", "none"]) test(`{§swebench-evaluator} Harbor en
     const repository = join(trial, "repo"), agent = join(trial, "agent");
     await mkdir(repository); await mkdir(agent);
     const result = await runContainer({ trial, runtime, repository, agent, image: dockerImageId(image), cpus: 1, memoryMb: 512,
-        allowedHosts: mode === "allowlist" ? ["example.com"] : [], preflight: mode === "none",
-        argv: ["plurnk"], env: { FIXTURE_NETWORK: mode },
+        preflight: true,
+        argv: ["plurnk"], env: { FIXTURE_NETWORK: "none" },
     }, { signal: t.signal, timeoutMs: 45000 });
     assert.equal(result.status, 0, await readFile(join(trial, "container.stderr.log"), "utf8"));
     const network = JSON.parse(await readFile(join(agent, "network.json"), "utf8"));
-    if (mode === "allowlist") assert.ok(network.allowed >= 100);
-    else assert.equal(network.allowed, null);
+    assert.equal(network.allowed, null);
     assert.equal(network.denied, true);
     assert.equal(network.directIpDenied, true);
     await rm(trial, { recursive: true });

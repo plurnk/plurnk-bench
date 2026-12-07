@@ -1,7 +1,6 @@
-"""Run one candidate inside Harbor's task environment; no agent loop or oracle."""
+"""Run one candidate inside Harbor's airgapped task environment; no agent loop or oracle."""
 
 import asyncio
-import hashlib
 import importlib.metadata
 import json
 import logging
@@ -34,36 +33,16 @@ class EnvironmentFormatter(logging.Formatter):
         return redacted(super().format(record), self.env)
 
 
-def resolver_configuration(root, source):
-    """Use Harbor's supported Compose overlay without changing its topology."""
-    if not source:
-        return [], None
-    source = Path(source).resolve(strict=True)
-    if not source.is_file():
-        raise ValueError("resolver configuration must be a file")
-    content = source.read_bytes()
-    snapshot = root / "resolv.conf"
-    snapshot.write_bytes(content)
-    mount = {"type": "bind", "source": str(snapshot),
-             "target": "/etc/resolv.conf", "read_only": True}
-    overlay = root / "resolver-compose.json"
-    overlay.write_text(json.dumps({"services": {
-        service: {"volumes": [mount]}
-        for service in ("main", "harbor-docker-egress-control-sidecar")
-    }}, indent=2) + "\n")
-    return [overlay], {"source": str(source), "sha256": hashlib.sha256(content).hexdigest()}
-
-
 def configuration(request):
-    """Candidate data mounts never expose the benchmark checkout."""
-    hosts = request["allowedHosts"]
-    if not isinstance(hosts, list) or any(not isinstance(host, str) or not host for host in hosts):
-        raise ValueError("allowedHosts must be a list of nonempty host names")
+    """Candidate data mounts never expose the benchmark checkout, and every container runs with no-network."""
     loopback = request.get("loopbackPorts", [])
     if not isinstance(loopback, list) or any(type(port) is not int or not (1 <= port <= 65535) for port in loopback):
         raise ValueError("loopbackPorts must be a list of TCP ports")
-    if not hosts and not loopback and not request.get("preflight", False):
-        raise ValueError("a model run requires an explicit model-host allowlist")
+    proxy_origins = request.get("modelProxyOrigins", [])
+    if not isinstance(proxy_origins, list) or any(not isinstance(origin, str) or not origin for origin in proxy_origins):
+        raise ValueError("modelProxyOrigins must be a list of nonempty origin strings")
+    if not loopback and not proxy_origins and not request.get("preflight", False):
+        raise ValueError("a model run requires a loopback port or host Unix-socket model proxy")
     mounts = []
     for name, target, readonly in [
         ("runtime", "/opt/plurnk", True),
@@ -80,7 +59,7 @@ def configuration(request):
     if not node.is_file():
         raise ValueError("runtime bundle has no bin/node")
     mounts.append({"type": "bind", "source": str(node), "target": "/usr/local/bin/node", "read_only": True})
-    return mounts, {"network_mode": "allowlist" if hosts else "no-network", "allowed_hosts": hosts}
+    return mounts, {"network_mode": "no-network", "allowed_hosts": []}
 
 
 def provisioning_command(request):
@@ -97,6 +76,7 @@ def candidate_argv(request):
     return [
         "/opt/plurnk/bin/node",
         *(["--import=/var/lib/plurnk/loopback.mjs"] if request.get("loopbackPorts") else []),
+        *(["--import=/var/lib/plurnk/model-proxy.mjs"] if request.get("modelProxyOrigins") else []),
         "/opt/plurnk/runner.mjs",
         *request["argv"],
     ]
@@ -114,17 +94,15 @@ def candidate_shell_command(argv):
 
 async def run(request):
     from harbor.environments.docker.docker import DockerEnvironment
-    from harbor.models.task.config import EnvironmentConfig, NetworkPolicy, normalize_allowed_hosts
+    from harbor.models.task.config import EnvironmentConfig, NetworkPolicy
     from harbor.models.trial.paths import TrialPaths
 
     mounts, policy = configuration(request)
-    policy["allowed_hosts"] = normalize_allowed_hosts(policy["allowed_hosts"])
     root = Path(request["trial"])
     paths = TrialPaths(root / "harbor")
     paths.mkdir()
     environment_dir = root / "environment"
     environment_dir.mkdir()
-    compose, resolver = resolver_configuration(root, request.get("resolverConfig", ""))
     # Backend errors may include exec environment arguments. Preserve failures,
     # including best-effort teardown warnings, without their credential values.
     logger = logging.getLogger(root.name)
@@ -140,7 +118,6 @@ async def run(request):
             docker_image=request["image"], cpus=request["cpus"],
             memory_mb=request["memoryMb"], workdir="/testbed",
         ), mounts=mounts, network_policy=NetworkPolicy(**policy),
-        extra_docker_compose=compose,
     )
     task = asyncio.current_task()
     loop = asyncio.get_running_loop()
@@ -150,34 +127,24 @@ async def run(request):
     try:
         await environment.start(force_build=False)
         started = True
-        # {§swebench-evaluator} — the model's commands run as an account of their own, so the daemon's
-        # state under /var/lib/plurnk and the install under /opt/plurnk are not theirs to read: the
-        # evidence folder closes to its owner, the bundle is the host's at 0700 already. The trial copy
-        # belongs to that account, group-writable with set-group-id directories, so what the daemon writes
-        # there (umask 002) stays writable to the model's commands; the daemon's git trusts its own root by path.
-        # {§swebench-pi} keeps the image's user for Pi's tools, so its trial copy belongs to that user.
-        # Harbor restores host ownership of writable mounts during teardown.
         ownership = await environment.exec(command=provisioning_command(request))
         if ownership.return_code != 0:
             raise RuntimeError(f"Cannot provision the model account over the candidate repository: {ownership.stdout or ownership.stderr}")
         loopback = request.get("loopbackPorts", [])
+        proxy_origins = request.get("modelProxyOrigins", [])
         record = {
             "adapter": "container-native", "harbor": importlib.metadata.version("harbor"),
             "image": request["image"], "projectRoot": "/testbed", "network": policy,
             "mounts": mounts, "cpus": request["cpus"], "memoryMb": request["memoryMb"],
             **({"loopbackPorts": loopback} if loopback else {}),
-            **({"resolver": resolver} if resolver else {}),
+            **({"modelProxyOrigins": proxy_origins} if proxy_origins else {}),
         }
         (root / "candidate-execution.json").write_text(json.dumps(record, indent=2) + "\n")
         argv = candidate_argv(request)
-        # bash -l activates the specimen's own conda environment; node is at /usr/local/bin for both
-        # candidates and the closed bundle stays off PATH ({§swebench-evaluator}).
-        # Read the image's login files BEFORE assigning the isolated candidate
-        # home. Otherwise SWE-bench's conda activation silently disappears.
         command = candidate_shell_command(argv)
         env = {
             **request["env"], "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-            "NODE_OPTIONS": "", "NODE_USE_ENV_PROXY": "1",
+            "NODE_OPTIONS": "",
             "PLURNK_EXECS_SPAWN_USER": MODEL_ACCOUNT,  # {§swebench-evaluator}
         }
         result = await environment.exec(command="bash -lc " + shlex.quote(command), cwd="/testbed", env=env)
@@ -190,8 +157,6 @@ async def run(request):
         for name in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(name)
         if started:
-            # Signal the supervisor, not every process by a shared name. Its
-            # finally block stops the daemon and writes a consistent digest.
             await environment.exec(command=(
                 "if test -f /var/lib/plurnk/runner.pid; then "
                 "kill -TERM $(cat /var/lib/plurnk/runner.pid); "
