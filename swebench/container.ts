@@ -178,9 +178,11 @@ const createHostModelProxyServer = (
             source.pipe(res);
         });
         upstreamReq.on("socket", (socket) => {
-            socket.setNoDelay(true);
-            sockets.add(socket);
-            socket.once("close", () => sockets.delete(socket));
+            if (!sockets.has(socket)) {
+                socket.setNoDelay(true);
+                sockets.add(socket);
+                socket.once("close", () => sockets.delete(socket));
+            }
         });
         upstreamReq.on("error", (error) => {
             if (!res.headersSent) {

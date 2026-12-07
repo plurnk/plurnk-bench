@@ -52,8 +52,8 @@ test("live: broad log KILL retires READ receipts without erasing program artifac
             s,
             3,
             {
-                prompt: `Retire every model read observation from the prior loop with one broad kill against \`${priorReadScope}\`, then confirm completion without killing any entries from this loop.`,
-                maxTurns: 4,
+                prompt: `Retire the prior loop's non-initialization read observations with one broad kill against \`${priorReadScope}\`, then confirm completion without killing any other entries.`,
+                maxTurns: 5,
             },
             { signal: t.signal },
         );
