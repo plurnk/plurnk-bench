@@ -125,9 +125,9 @@ test("storage: pressured packet gauge lets the model identify the heavy archive 
 
         await s.daemon.registerSessionOwner(s.workspaceId, { address: "test://primary", interactive: false, tools: [] });
         const session = await s.daemon.createSession({ workspaceId: s.workspaceId, name: "main", owner: "test://primary" });
-        // Turn 0 materializes the 2 MiB binary member + reference docs (~6.07 MiB total used).
-        // A 7.0 MiB quota places Turn 2 squarely in `pressure` (~87%) without crossing `exceeded`.
-        const pressureQuota = 7 * 1024 * 1024;
+        // Turn 0 materializes the 2 MiB binary member + reference docs (~5.08 MiB total used).
+        // A 5.85 MiB quota places Turn 2 squarely in `pressure` (~87%) without crossing `exceeded`.
+        const pressureQuota = Math.round(5.85 * 1024 * 1024);
         process.env.PLURNK_SERVICE_STORAGE_QUOTA_BYTES = String(pressureQuota);
 
         console.error(`[storage:pressure] runDir=${s.runDir} quota=${pressureQuota}`);
@@ -205,9 +205,9 @@ test("storage: exceeded quota recovers via native cleanup and completes a newly 
         // Open the existing session before crossing quota so conversational recovery runs inside reserved headroom.
         await s.daemon.registerSessionOwner(s.workspaceId, { address: "test://primary", interactive: false, tools: [] });
         const session = await s.daemon.createSession({ workspaceId: s.workspaceId, name: "main", owner: "test://primary" });
-        // Turn 0 materializes the 2 MiB binary member + reference docs (~6.07 MiB total used).
-        // A 5.0 MiB quota puts Turn 2 in `exceeded` (~121%), and removing the archive drops usage to ~1.4 MiB (`normal`).
-        const exceededQuota = 5 * 1024 * 1024;
+        // Turn 0 materializes the 2 MiB binary member + reference docs (~5.08 MiB total used).
+        // A 4.25 MiB quota puts Turn 2 in `exceeded` (~120%), and removing the archive drops usage to ~1.2 MiB (`normal`).
+        const exceededQuota = Math.round(4.25 * 1024 * 1024);
         process.env.PLURNK_SERVICE_STORAGE_QUOTA_BYTES = String(exceededQuota);
 
         console.error(`[storage:exceeded] runDir=${s.runDir} quota=${exceededQuota}`);
