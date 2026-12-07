@@ -40,16 +40,19 @@ test("live: broad log KILL retires READ receipts without erasing program artifac
         assert.ok(priorPrograms.some(({ kind, producer }) => kind === "ops" && producer === "model"),
             "the completed model turn establishes a content program");
         const priorReads = (await s.db.test_log_entries_by_loop.all<{
-            id: number; op: string | null; active: number; attrs: string;
-        }>({ loop_id: primedTurn.loop_id })).filter((row) => row.op === "read" && !LogEntryProjection.isEmission(row));
+            id: number; origin: string; op: string | null; active: number; attrs: string;
+        }>({ loop_id: primedTurn.loop_id })).filter((row) => row.origin === "model" && row.op === "read" && !LogEntryProjection.isEmission(row));
         const activePriorIds = priorReads.filter(({ active }) => active === 1).map(({ id }) => id);
-        assert.ok(activePriorIds.length > 0, "the first loop's READ is available for curation");
+        assert.ok(activePriorIds.length > 0, "the first loop's model READ is available for curation");
 
+        const priorReadScope = primed.turnIds.length <= 2
+            ? "log:///1/2/*/read"
+            : `log:///1/[2-${primed.turnIds.length}]/*/read`;
         const { finalStatus, modelSessionId, turnIds } = await liveLoop(
             s,
             3,
             {
-                prompt: "Retire every read observation from the prior loop with one broad kill against `log:///1/**/read`, then confirm completion without killing any entries from this loop.",
+                prompt: `Retire every model read observation from the prior loop with one broad kill against \`${priorReadScope}\`, then confirm completion without killing any entries from this loop.`,
                 maxTurns: 4,
             },
             { signal: t.signal },
