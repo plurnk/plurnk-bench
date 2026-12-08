@@ -1,9 +1,17 @@
 {
-    "waivers": {},
-    "ownerVeto": [
-        "@modelcontextprotocol/client",
-        "@modelcontextprotocol/server"
-    ],
+    "waivers": {
+        "@modelcontextprotocol/client": {
+            "reason": "owner-blessed temporary waiver: stay on 2.4.0 while upstream settles 2.5.0",
+            "issue": "https://repo.possumtech.com/plurnk/plurnk-service/issues/1707",
+            "lane": "mcp"
+        },
+        "@modelcontextprotocol/server": {
+            "reason": "owner-blessed temporary waiver: stay on 2.4.0 while upstream settles 2.5.0",
+            "issue": "https://repo.possumtech.com/plurnk/plurnk-service/issues/1707",
+            "lane": "mcp"
+        }
+    },
+    "ownerVeto": [],
     "watchedFamilies": [
         "@agentclientprotocol/",
         "@earendil-works/",
