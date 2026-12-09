@@ -24,10 +24,10 @@
     "dependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/server": "2.4.0",
-        "@plurnk/plurnk-contracts": "^12.3.1",
-        "@plurnk/plurnk-digest": "^4.0.4",
+        "@plurnk/plurnk-contracts": "^12.4.0",
+        "@plurnk/plurnk-digest": "^4.0.5",
         "@plurnk/plurnk-models": "^4.2.2",
-        "@plurnk/plurnk-service": "^12.3.0",
+        "@plurnk/plurnk-service": "^12.4.0",
         "@streamparser/json": "^0.0.26"
     },
     "devDependencies": {
