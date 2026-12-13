@@ -31,15 +31,13 @@ const sampleTask: AppWorldTaskMeta = {
     },
 };
 
-test("{§appworld} buildAppWorldPrompt embeds verbatim instruction and pure-MCP completion contract", () => {
+test("{§appworld} buildAppWorldPrompt states only persona, verbatim task, and pure-MCP boundary without coaching hints", () => {
     const prompt = buildAppWorldPrompt(sampleTask);
-    assert.match(prompt, /Glenn Burton/);
+    assert.match(prompt, /Supervisor: Glenn Burton/);
     assert.match(prompt, /<task>\nGive me a comma-separated list of top 4 most played r&b song titles\.\n<\/task>/);
-    assert.match(prompt, /No shell or external web access is available/);
-    assert.match(prompt, /iterate through all pages/);
-    assert.match(prompt, /never a full sentence/);
-    assert.match(prompt, /supervisor__complete_task/);
-    assert.match(prompt, /phone__get_current_date_and_time/);
+    assert.match(prompt, /no shell or external web access is available/);
+    assert.doesNotMatch(prompt, /page_index|page_limit|iterate through all pages/i);
+    assert.doesNotMatch(prompt, /never a full sentence/i);
 });
 
 test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv enforces pure-MCP loopback confinement without sh", () => {

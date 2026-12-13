@@ -84,25 +84,18 @@ export interface BridgeGradePayload {
     readonly evaluation: Record<string, unknown>;
 }
 
-// {§appworld}: general, split-agnostic onboarding mirroring AppWorld's minimal_agent
-// and terminal-agent MCP guide — zero few-shot demos, zero hardcoded API calls, and
-// zero APIPredictor pre-filtering.
+// {§appworld}: minimal environment-boundary wrapper — states only the task's
+// assigned supervisor persona, the verbatim task instruction, and the pure-MCP
+// sandbox boundary (no coaching on pagination, schemas, or answer formatting,
+// which live in the MCP servers' own tool schemas).
 export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
-    `You are an autonomous AI assistant acting on behalf of ${task.supervisor.firstName} ${task.supervisor.lastName} (email: ${task.supervisor.email}, phone: ${task.supervisor.phoneNumber}).`,
+    `Supervisor: ${task.supervisor.firstName} ${task.supervisor.lastName} (email: ${task.supervisor.email}, phone: ${task.supervisor.phoneNumber})`,
     "",
     "<task>",
     task.instruction.trim(),
     "</task>",
     "",
-    "Environment rules:",
-    "- Solve the task completely autonomously through the connected MCP application servers without asking for clarification or confirmation. No shell or external web access is available.",
-    "- Any reference to a file system in the task refers to the `filesystem` MCP server, not the local scratch directory.",
-    "- Retrieve personal profile details, app account credentials (`supervisor__show_account_passwords`), physical addresses, and payment cards from the `supervisor` MCP server.",
-    "- Any reference to friends, family, roommates, coworkers, or other relationships refers to contacts in the `phone` MCP server.",
-    "- Obtain the simulated world's current date and time from `phone__get_current_date_and_time` (never assume a real-world calendar date), and use full day boundaries (`00:00:00` to `23:59:59`) in the single default timezone for temporal queries.",
-    "- For paginated APIs (`page_index` / `page_limit`), iterate through all pages rather than stopping after the first page.",
-    "- Avoid unintended mutations to unrelated records.",
-    "- When finished, invoke `supervisor__complete_task`: omit `answer` when the task asks for an action only; when an answer is requested, pass only the bare entity, value, or numeric digits (for example `\"10\"`, never a full sentence and never number words like `\"ten\"`).",
+    "Complete this task autonomously on the supervisor's behalf using only the connected MCP servers (no shell or external web access is available; simulated world date/time is served by the phone MCP server, and task completion is recorded through the supervisor MCP server).",
 ].join("\n");
 
 // {§appworld} {§benchlet-diagnostic}: pure-MCP daemon environment — masks every ambient
