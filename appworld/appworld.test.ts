@@ -36,6 +36,8 @@ test("{§appworld} buildAppWorldPrompt embeds verbatim instruction and pure-MCP 
     assert.match(prompt, /Glenn Burton/);
     assert.match(prompt, /<task>\nGive me a comma-separated list of top 4 most played r&b song titles\.\n<\/task>/);
     assert.match(prompt, /No shell or external web access is available/);
+    assert.match(prompt, /iterate through all pages/);
+    assert.match(prompt, /never a full sentence/);
     assert.match(prompt, /supervisor__complete_task/);
     assert.match(prompt, /phone__get_current_date_and_time/);
 });

@@ -95,10 +95,14 @@ export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
     "</task>",
     "",
     "Environment rules:",
-    "- Solve the task strictly through the connected MCP application servers. No shell or external web access is available.",
-    "- Retrieve account credentials, addresses, payment cards, and profile details from the `supervisor` MCP server (for example `supervisor__show_account_passwords`), and obtain the simulated world's current date and time from `phone__get_current_date_and_time`.",
+    "- Solve the task completely autonomously through the connected MCP application servers without asking for clarification or confirmation. No shell or external web access is available.",
+    "- Any reference to a file system in the task refers to the `filesystem` MCP server, not the local scratch directory.",
+    "- Retrieve personal profile details, app account credentials (`supervisor__show_account_passwords`), physical addresses, and payment cards from the `supervisor` MCP server.",
+    "- Any reference to friends, family, roommates, coworkers, or other relationships refers to contacts in the `phone` MCP server.",
+    "- Obtain the simulated world's current date and time from `phone__get_current_date_and_time` (never assume a real-world calendar date), and use full day boundaries (`00:00:00` to `23:59:59`) in the single default timezone for temporal queries.",
+    "- For paginated APIs (`page_index` / `page_limit`), iterate through all pages rather than stopping after the first page.",
     "- Avoid unintended mutations to unrelated records.",
-    "- When finished, you must invoke `supervisor__complete_task` (supplying `answer` when the task asks for one, or omitting `answer` when no value is requested).",
+    "- When finished, invoke `supervisor__complete_task`: omit `answer` when the task asks for an action only; when an answer is requested, pass only the bare entity, value, or numeric digits (for example `\"10\"`, never a full sentence and never number words like `\"ten\"`).",
 ].join("\n");
 
 // {§appworld} {§benchlet-diagnostic}: pure-MCP daemon environment — masks every ambient
