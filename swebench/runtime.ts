@@ -271,7 +271,7 @@ export async function resolveRouteModelTransport(
         });
     }
     return {
-        loopbackPorts: loopbackPorts(merged, allUrls),
+        loopbackPorts: loopbackPorts({}, allUrls),
         modelProxies,
     };
 }

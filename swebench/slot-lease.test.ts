@@ -173,6 +173,42 @@ test("{§swebench-evaluator} queued slot lease aborts cleanly on signal and reco
     await recovered.release();
 });
 
+test("{§swebench-evaluator} multi-slot queue gate serves waiters in FIFO arrival order instead of polling headcount lottery", async (t) => {
+    const slotRoot = await mkdtemp(join(tmpdir(), "slot-lease-fifo-"));
+    t.after(() => rm(slotRoot, { recursive: true, force: true }));
+
+    const s0 = await acquirePortSlot(11435, 2, { slotRoot, pollMs: 15 });
+    const s1 = await acquirePortSlot(11435, 2, { slotRoot, pollMs: 15 });
+    const order: string[] = [];
+
+    const w1 = acquirePortSlot(11435, 2, { slotRoot, pollMs: 15 }).then((lease) => {
+        order.push("w1");
+        return lease;
+    });
+    await delay(40);
+    const w2 = acquirePortSlot(11435, 2, { slotRoot, pollMs: 15 }).then((lease) => {
+        order.push("w2");
+        return lease;
+    });
+    await delay(40);
+    const w3 = acquirePortSlot(11435, 2, { slotRoot, pollMs: 15 }).then((lease) => {
+        order.push("w3");
+        return lease;
+    });
+    await delay(40);
+
+    await s0.release();
+    const l1 = await w1;
+    await s1.release();
+    const l2 = await w2;
+    await l1.release();
+    const l3 = await w3;
+    await l2.release();
+    await l3.release();
+
+    assert.deepEqual(order, ["w1", "w2", "w3"]);
+});
+
 test("{§swebench-evaluator} withBuildWorktree isolates builds and node_modules symlinks without mutating the live repository checkout", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "runtime-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));

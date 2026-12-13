@@ -193,16 +193,22 @@ export async function acquirePortSlot(
         return { port, slot: 0, totalSlots, release: handle.release };
     }
 
-    const pollMs = options.pollMs ?? 250;
-    for (;;) {
-        options.signal?.throwIfAborted();
-        for (let slot = 0; slot < totalSlots; slot += 1) {
-            const handle = await tryFlock(join(portDir, `slot-${slot}.lock`), false, options.signal);
-            if (handle !== null) {
-                return { port, slot, totalSlots, release: handle.release };
+    const queueGate = await tryFlock(join(portDir, "queue.lock"), true, options.signal);
+    if (queueGate === null) throw new Error(`unexpected non-blocking refusal acquiring slot queue on port ${port}`);
+    try {
+        const pollMs = options.pollMs ?? 250;
+        for (;;) {
+            options.signal?.throwIfAborted();
+            for (let slot = 0; slot < totalSlots; slot += 1) {
+                const handle = await tryFlock(join(portDir, `slot-${slot}.lock`), false, options.signal);
+                if (handle !== null) {
+                    return { port, slot, totalSlots, release: handle.release };
+                }
             }
+            await delay(pollMs, undefined, { signal: options.signal });
         }
-        await delay(pollMs, undefined, { signal: options.signal });
+    } finally {
+        await queueGate.release();
     }
 }
 

@@ -494,5 +494,20 @@ test("{§swebench-evaluator} route endpoint URLs resolve from alias overrides, p
             modelProxies: [{ upstreamOrigin: "https://api.deepseek.com", credentialEnv: "DEEPSEEK_API_KEY" }],
         },
     );
+    assert.deepEqual(
+        await resolveRouteModelTransport(root, "cloud", {
+            PLURNK_MODEL_cloud: "deepseek/deepseek-chat",
+            PLURNK_MODEL_rtx5070: "openai/local-model",
+            OPENAI_BASE_URL: "http://127.0.0.1:11435/v1",
+            PLURNK_PROVIDERS_PROVIDER_OPENAI_BASE_URL: "http://127.0.0.1:11435/v1",
+            PLURNK_BASEURL_rtx5070: "http://127.0.0.1:11435/v1",
+            DEEPSEEK_API_KEY: "fixture",
+        }),
+        {
+            loopbackPorts: [],
+            modelProxies: [{ upstreamOrigin: "https://api.deepseek.com", credentialEnv: "DEEPSEEK_API_KEY" }],
+        },
+        "unrelated ambient loopback *_BASE_URL variables must not attach local GPU slot locks to remote routes",
+    );
 });
 }
