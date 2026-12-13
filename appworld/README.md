@@ -1,23 +1,27 @@
-# AppWorld (Pure-MCP Traffic Jam)
+# AppWorld (10-Server MCP Traffic Jam)
 
 Drive [AppWorld](https://appworld.dev) (`StonyBrookNLP/appworld`) tasks through
-Plurnk with **all 10 application MCP servers mounted simultaneously** (`supervisor`,
+stock Plurnk (`sh`, `js`, `python3`) inside an airgapped `no-network` Docker
+container with **all 10 application MCP servers mounted simultaneously** (`supervisor`,
 `amazon`, `phone`, `filesystem`, `spotify`, `venmo`, `gmail`, `splitwise`,
-`simplenote`, `todoist` — **469 unfiltered live tools**, zero `sh`, zero web access,
+`simplenote`, `todoist` — **469 unfiltered live tools**, zero external web access,
 zero `APIPredictor` pre-filtering, and zero few-shot demonstrations) and grade the
-resulting SQLite state offline with AppWorld's deterministic unit-test evaluator.
-See [SPEC.md](../SPEC.md#appworld-14-appworld-pure-mcp-traffic-jam-harness-and-official-state-oracle) (`{§appworld}`).
+resulting SQLite state offline on the host with AppWorld's deterministic unit-test
+evaluator.
+See [SPEC.md](../SPEC.md#appworld-14-appworld-10-server-mcp-traffic-jam-harness-and-official-state-oracle) (`{§appworld}`).
 
 ## Prerequisites
 
-`uv` and Python 3.13 on a Linux x64 host alongside clean `../plurnk-service` and
+Docker, Harbor (`.cache/swebench/venv/bin/python` or `PLURNK_SWEBENCH_HARBOR_PYTHON`),
+`uv`, and Python 3.13 on a Linux x64 host alongside clean `../plurnk-service` and
 `../plurnk` checkouts (or frozen lanes via `PLURNK_BENCH_APPWORLD_SERVICE_ROOT` and
-`PLURNK_BENCH_APPWORLD_CLIENT_ROOT`). The first invocation bootstraps the pinned
-AppWorld commit, verifies its Git LFS bundles by SHA-256, and downloads the task
-database into `.cache/appworld/` automatically.
+`PLURNK_BENCH_APPWORLD_CLIENT_ROOT`). The first invocation pulls the pinned
+`python:3.13-bookworm` container image, bootstraps the pinned AppWorld commit,
+verifies its Git LFS bundles by SHA-256, and unpacks the task database under
+`.cache/appworld/root` on the host (never mounted into the candidate container).
 
-Verify the full runtime bundle, daemon startup, and all 10 live MCP servers (469
-tools) with **zero inference calls**:
+Verify the runtime bundle, `no-network` container boot, stock `sh`/`js`/`python3`
+executors, and all 10 bridged MCP servers (469 tools) with **zero inference calls**:
 
 ```sh
 npm run appworld -- --preflight

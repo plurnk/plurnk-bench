@@ -1,5 +1,5 @@
 // SPEC {§appworld} {§accounting-cost-completeness} {§verdicts}.
-// Aggregate an AppWorld pure-MCP campaign into a self-publishable report and
+// Aggregate an AppWorld MCP campaign into a self-publishable report and
 // verify release-bundle hygiene without printing secret values.
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -329,14 +329,14 @@ export const renderAppWorldReportMarkdown = (
     } = {},
 ): string => {
     const lines: string[] = [
-        `# AppWorld Pure-MCP Report — \`${summary.model}\``,
+        `# AppWorld MCP Report — \`${summary.model}\``,
         "",
         "## Configuration & Provenance",
         "",
         "| Field | Value |",
         "| --- | --- |",
         `| Dataset / Split | \`${summary.dataset ?? "single-specimen"}\` (${summary.plannedTasks} planned tasks) |`,
-        `| MCP Topology | \`${summary.topology}\` (${summary.serverCount} servers, ${summary.totalTools} live tools, \`sh\` disabled) |`,
+        `| MCP Topology | \`${summary.topology}\` (${summary.serverCount} servers, ${summary.totalTools} live tools, \`no-network\` container) |`,
         `| Candidate Model | \`${summary.model}\` |`,
         `| AppWorld Commit | \`${provenance.appworldRevision ?? "unrecorded"}\` |`,
         `| Plurnk Service / Client | \`${provenance.serviceHead ?? "unrecorded"}\` / \`${provenance.clientHead ?? "unrecorded"}\` |`,

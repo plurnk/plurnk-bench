@@ -1,9 +1,10 @@
-// SPEC {§appworld} {§verdicts} {§publish} {§accounting-cost-completeness}.
-// Pure-MCP AppWorld evaluation runner: mounts all 10 non-admin AppWorld applications
+// SPEC {§appworld} {§swebench-evaluator} {§verdicts} {§publish} {§accounting-cost-completeness}.
+// Containerized AppWorld MCP evaluation runner: runs stock Plurnk (`sh`, `js`, `python3`)
+// inside a `no-network` Docker container with all 10 non-admin AppWorld applications
 // (469 live tools simultaneously, or 1 monolithic server under --topology monolithic)
-// as normal Streamable-HTTP MCP servers with `sh` and web schemes disabled, grades
-// resulting SQLite state with AppWorld's deterministic unit-test oracle, and emits
-// both `run<N>-appworld-*` forensic runs and self-publishable campaign bundles.
+// bridged from the host as normal Streamable-HTTP MCP servers, grades resulting SQLite
+// state with AppWorld's deterministic unit-test oracle, and emits both `run<N>-appworld-*`
+// forensic runs and self-publishable campaign bundles.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
@@ -14,14 +15,12 @@ import {
     mkdtempSync,
     openSync,
     readFileSync,
-    rmSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { aliasConfiguration, environmentKeyNames, resolveFrom, writeJson } from "../src/benchlet-runtime.ts";
@@ -33,7 +32,8 @@ import { publishTrial, runLabelsFor } from "../src/publish.ts";
 import type { BenchRecord } from "../src/record.ts";
 import { allocateRunDirectory } from "../src/run-directory.ts";
 import { assertCleanSources, sourceProvenance } from "../src/source-provenance.ts";
-import { candidateArgv, exceptionInfo, extractPlurnkDoc, type CandidateExit } from "../swebench/run.ts";
+import { runContainer, type ModelProxyRoute } from "../swebench/container.ts";
+import { candidateArgv, dockerImageId, exceptionInfo, extractPlurnkDoc } from "../swebench/run.ts";
 import { plurnkEnvironment, prepareRuntime, resolveRouteModelTransport } from "../swebench/runtime.ts";
 import { acquireLoopbackSlotLeases } from "../swebench/slot-lease.ts";
 import {
@@ -84,9 +84,13 @@ export interface BridgeGradePayload {
     readonly evaluation: Record<string, unknown>;
 }
 
+export const DEFAULT_APPWORLD_IMAGE =
+    "python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135";
+export const LOCAL_STOCK_EXECUTORS = ["sh", "js", "python3"] as const;
+
 // {§appworld}: minimal environment-boundary wrapper — states only the task's
-// assigned supervisor persona, the verbatim task instruction, and the pure-MCP
-// sandbox boundary (no coaching on pagination, schemas, or answer formatting,
+// assigned supervisor persona, the verbatim task instruction, and the no-network
+// container + MCP boundary (no coaching on pagination, schemas, or answer formatting,
 // which live in the MCP servers' own tool schemas).
 export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
     `Supervisor: ${task.supervisor.firstName} ${task.supervisor.lastName} (email: ${task.supervisor.email}, phone: ${task.supervisor.phoneNumber})`,
@@ -95,21 +99,19 @@ export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
     task.instruction.trim(),
     "</task>",
     "",
-    "Complete this task autonomously on the supervisor's behalf using only the connected MCP servers (no shell or external web access is available; simulated world date/time is served by the phone MCP server, and task completion is recorded through the supervisor MCP server).",
+    "Complete this task autonomously on the supervisor's behalf in this airgapped container (no external network access; local files are an empty scratchpad, while all simulated user apps—including filesystem, contacts, and the simulated world clock on phone—live on the connected MCP servers).",
+    "Record task completion by calling `supervisor__complete_task` on the `supervisor` MCP server before finishing.",
 ].join("\n");
 
-// {§appworld} {§benchlet-diagnostic}: pure-MCP daemon environment — masks every ambient
-// operator MCP server and skill, disables HTTP web schemes and `question`, restricts
-// `PLURNK_EXECS_ONLY` exclusively to the connected AppWorld MCP aliases (no `sh`), and
-// confines MCP HTTP traffic strictly to `127.0.0.1`.
+// {§appworld} {§swebench-evaluator} {§benchlet-diagnostic}: in-container daemon
+// environment — retains Plurnk's stock local executors (`sh`, `js`, `python3`),
+// masks every ambient operator MCP server and skill, disables HTTP web schemes and
+// `question`, admits the isolated `/testbed` scratch directory, and confines MCP
+// HTTP traffic strictly to bridged `127.0.0.1` loopback.
 export const buildAppWorldCandidateEnv = (options: {
     readonly routeEnv: NodeJS.ProcessEnv;
     readonly ambientKeys: Iterable<string>;
     readonly servers: Readonly<Record<string, string>>;
-    readonly isolatedHome: string;
-    readonly isolatedXdgConfig: string;
-    readonly isolatedXdgData: string;
-    readonly isolatedXdgState: string;
 }): {
     readonly env: NodeJS.ProcessEnv;
     readonly masked: readonly string[];
@@ -137,14 +139,13 @@ export const buildAppWorldCandidateEnv = (options: {
         });
         mcpDefinitions[`PLURNK_MCP_${alias}_ENABLED`] = "1";
     }
+    const sanitizedRouteEnv: NodeJS.ProcessEnv = { ...options.routeEnv };
+    delete sanitizedRouteEnv.PLURNK_EXECS_ONLY;
+    for (const exec of LOCAL_STOCK_EXECUTORS) {
+        delete sanitizedRouteEnv[`PLURNK_EXECS_${exec.toUpperCase()}`];
+    }
     const env: NodeJS.ProcessEnv = {
-        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-        LANG: process.env.LANG ?? "C.UTF-8",
-        HOME: options.isolatedHome,
-        XDG_CONFIG_HOME: options.isolatedXdgConfig,
-        XDG_DATA_HOME: options.isolatedXdgData,
-        XDG_STATE_HOME: options.isolatedXdgState,
-        ...options.routeEnv,
+        ...sanitizedRouteEnv,
         ...isolation.overrides,
         PLURNK_MCP_ENABLED: "1",
         PLURNK_MCP_PUBLIC_ONLY: "0",
@@ -152,15 +153,71 @@ export const buildAppWorldCandidateEnv = (options: {
         PLURNK_MCP_HOSTS: JSON.stringify(["127.0.0.1"]),
         PLURNK_MCP_WORKSPACE_TRANSPORTS: "",
         ...mcpDefinitions,
-        PLURNK_EXECS_ONLY: aliases.join(","),
         PLURNK_EXECS_PLURNK_QUESTION: "0",
         PLURNK_SCHEMES_HTTP_ENABLED: "0",
         PLURNK_SCHEMES_HTTP_HOSTS: "[]",
         PLURNK_SERVICE_PROPOSALS: "accept",
         PLURNK_SERVICE_POLICY: "",
         PLURNK_SERVICE_ROOTS: "project",
+        PLURNK_MEMBERS_workspace: "**",
+        PLURNK_MEMBERS_ENABLED: "1",
     };
     return { env, masked: isolation.masked, aliases };
+};
+
+export const buildAppWorldPreflightScript = (aliases: readonly string[]): string => [
+    'await plurnk.read({ path: "mcp:///plurnk.json", range: "1,-1" });',
+    ...aliases.map((alias) => `await plurnk.read({ path: ${JSON.stringify(`mcp:///${alias}.json`)}, range: "1,-1" });`),
+].join("\n") + "\n";
+
+export const verifyContainerPreflightCatalog = (
+    scriptStdout: string,
+    aliases: readonly string[],
+    expectedTotalTools: number,
+): {
+    readonly plurnkTools: readonly string[];
+    readonly serverToolCounts: Record<string, number>;
+    readonly totalTools: number;
+} => {
+    const parsed = JSON.parse(scriptStdout) as {
+        results?: ReadonlyArray<{ readonly status?: number; readonly content?: string }>;
+    };
+    const results = parsed.results ?? [];
+    if (results.length !== 1 + aliases.length) {
+        throw new Error(`Expected ${1 + aliases.length} preflight catalog results from container, got ${results.length}`);
+    }
+    const plurnkRes = results[0]!;
+    if (plurnkRes.status !== 200 || typeof plurnkRes.content !== "string") {
+        throw new Error(`Container mcp:///plurnk.json read failed with status ${plurnkRes.status ?? "unknown"}`);
+    }
+    const plurnkCatalog = JSON.parse(plurnkRes.content) as { tools?: ReadonlyArray<{ readonly name?: string }> };
+    const plurnkTools = (plurnkCatalog.tools ?? [])
+        .map((t) => t.name)
+        .filter((name): name is string => typeof name === "string");
+    for (const exec of LOCAL_STOCK_EXECUTORS) {
+        if (!plurnkTools.includes(exec)) {
+            throw new Error(`Stock executor '${exec}' is missing from in-container mcp:///plurnk.json (${plurnkTools.join(", ")})`);
+        }
+    }
+    if (plurnkTools.includes("question")) {
+        throw new Error("Unattended container preflight unexpectedly exposed 'question' in mcp:///plurnk.json");
+    }
+    const serverToolCounts: Record<string, number> = {};
+    let totalTools = 0;
+    for (const [index, alias] of aliases.entries()) {
+        const entry = results[index + 1]!;
+        if (entry.status !== 200 || typeof entry.content !== "string") {
+            throw new Error(`In-container mcp:///${alias}.json read failed with status ${entry.status ?? "unknown"}`);
+        }
+        const catalog = JSON.parse(entry.content) as { tools?: ReadonlyArray<{ readonly name?: string }> };
+        const count = catalog.tools?.length ?? 0;
+        serverToolCounts[alias] = count;
+        totalTools += count;
+    }
+    if (totalTools !== expectedTotalTools) {
+        throw new Error(`Expected ${expectedTotalTools} AppWorld MCP tools inside container, discovered ${totalTools}`);
+    }
+    return { plurnkTools, serverToolCounts, totalTools };
 };
 
 interface AppWorldBootstrapConfig {
@@ -331,14 +388,6 @@ const startTaskBridge = async (options: {
     return { ready, child, stopAndFinish };
 };
 
-const resolveRuntimeBin = (runtimeRequire: NodeRequire, pkgName: string, binName: string): string => {
-    const pkgPath = runtimeRequire.resolve(`${pkgName}/package.json`);
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { bin: string | Record<string, string> };
-    const rel = typeof pkg.bin === "string" ? pkg.bin : pkg.bin[binName];
-    if (!rel) throw new Error(`Package ${pkgName} declares no bin '${binName}'`);
-    return resolve(dirname(pkgPath), rel);
-};
-
 const verifyMcpServersLive = async (
     servers: Readonly<Record<string, string>>,
     expectedTotalTools: number,
@@ -393,13 +442,20 @@ interface RunSingleTrialOptions {
     readonly topology: AppWorldTopology;
     readonly outputType: string;
     readonly model: string;
+    readonly image: string;
+    readonly imageId: string;
+    readonly cpus: number;
+    readonly memoryMb: number;
     readonly timeoutSeconds: number;
     readonly overheadSeconds: number;
     readonly maxTurns: number;
     readonly preflight: boolean;
     readonly runtime: { readonly path: string; readonly provenance: unknown };
     readonly routeEnv: NodeJS.ProcessEnv;
-    readonly loopbackPorts: readonly number[];
+    readonly modelTransport: {
+        readonly loopbackPorts: readonly number[];
+        readonly modelProxies: readonly ModelProxyRoute[];
+    };
     readonly sources: Readonly<Record<string, ReturnType<typeof sourceProvenance>>>;
     readonly appworldRevision: string;
     readonly dataset: string | null;
@@ -422,13 +478,7 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
     const trialDir = mkdtempSync(resolve(scratchRoot, `${safeTask}-`));
 
     const workspaceDir = join(trialDir, "workspace");
-    const isolatedHome = join(trialDir, "home");
-    const isolatedXdgConfig = join(trialDir, "xdg-config");
-    const isolatedXdgData = join(trialDir, "xdg-data");
-    const isolatedXdgState = join(trialDir, "xdg-state");
-    for (const dir of [workspaceDir, isolatedHome, isolatedXdgConfig, isolatedXdgData, isolatedXdgState]) {
-        mkdirSync(dir, { recursive: true });
-    }
+    mkdirSync(workspaceDir, { recursive: true });
 
     const runDir = opts.preflight
         ? null
@@ -444,101 +494,106 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
     mkdirSync(join(trialDir, "verifier"), { recursive: true });
     const bridgeStderrPath = join(trialDir, "appworld-bridge.stderr.log");
 
-    const bridge = await startTaskBridge({
-        venvPython: opts.venvPython,
-        appworldRoot: opts.appworldRoot,
-        taskId: opts.taskMeta.taskId,
-        experimentName: opts.experimentName,
-        topology: opts.topology,
-        outputType: opts.outputType,
-        gradeOutPath,
-        stderrLogPath: bridgeStderrPath,
-        preflight: opts.preflight,
-    });
+    // Acquire any local GPU slot lease before spawning bridge.py (~620 MB RSS) so queued
+    // workers do not hold idle AppWorld servers in host memory while waiting for a slot.
+    const slotLease = !opts.preflight && opts.modelTransport.loopbackPorts.length > 0
+        ? await acquireLoopbackSlotLeases(opts.modelTransport.loopbackPorts, { signal: opts.signal })
+        : null;
 
-    const runtimeRequire = createRequire(join(opts.runtime.path, "package.json"));
-    const { default: Launch } = await import(pathToFileURL(runtimeRequire.resolve("@plurnk/plurnk-service/launch")).href) as {
-        default: {
-            start(config: {
-                command: string[];
-                cwd: string;
-                env: NodeJS.ProcessEnv;
-                host: string;
-                port: number;
-                readyTimeoutMs: number;
-                stopGraceMs: number;
-                onOutput?: (stream: string, chunk: string | Buffer) => void;
-            }): Promise<{ host: string; port: number; stop(): Promise<void> }>;
-        };
-    };
-    const { default: EvidenceReader } = await import(pathToFileURL(runtimeRequire.resolve("@plurnk/plurnk-service/evidence")).href) as {
-        default: { open: unknown };
-    };
-    const { Share } = await import(pathToFileURL(runtimeRequire.resolve("@plurnk/plurnk-digest")).href) as {
-        Share: { write(args: { openEvidence: unknown; dbPath: string; folder: string }): Promise<void> };
-    };
-
-    const serviceBin = resolveRuntimeBin(runtimeRequire, "@plurnk/plurnk-service", "plurnk-service");
-    const clientBin = resolveRuntimeBin(runtimeRequire, "@plurnk/plurnk", "plurnk");
-    const envTestPath = join(opts.runtime.path, ".env.test");
-    const dbPath = join(agentDir, "plurnk.db");
-    const daemonLogPath = join(agentDir, "plurnk-service.log");
+    let bridge: ActiveBridge | undefined;
+    try {
+        bridge = await startTaskBridge({
+            venvPython: opts.venvPython,
+            appworldRoot: opts.appworldRoot,
+            taskId: opts.taskMeta.taskId,
+            experimentName: opts.experimentName,
+            topology: opts.topology,
+            outputType: opts.outputType,
+            gradeOutPath,
+            stderrLogPath: bridgeStderrPath,
+            preflight: opts.preflight,
+        });
+    } catch (err) {
+        await slotLease?.release().catch(() => undefined);
+        throw err;
+    }
 
     const { env: candidateEnv, masked, aliases } = buildAppWorldCandidateEnv({
         routeEnv: opts.routeEnv,
         ambientKeys: Object.keys(process.env),
         servers: bridge.ready.servers,
-        isolatedHome,
-        isolatedXdgConfig,
-        isolatedXdgData,
-        isolatedXdgState,
     });
 
     writeJson(join(trialDir, "candidate-isolation.json"), {
         masked,
         webHosts: [],
         mcpHosts: ["127.0.0.1"],
-        executors: aliases,
+        localExecutors: [...LOCAL_STOCK_EXECUTORS],
+        mcpServers: aliases,
         topology: opts.topology,
         totalTools: bridge.ready.totalTools,
     });
     writeJson(join(trialDir, "runtime.json"), opts.runtime.provenance);
 
     if (opts.preflight) {
-        let daemon: { host: string; port: number; stop(): Promise<void> } | undefined;
         try {
             const mcpProbe = await verifyMcpServersLive(bridge.ready.servers, bridge.ready.totalTools);
-            const daemonLogFd = openSync(daemonLogPath, "w");
-            try {
-                daemon = await Launch.start({
-                    command: [process.execPath, `--env-file=${envTestPath}`, serviceBin, "start"],
-                    cwd: workspaceDir,
-                    env: {
-                        ...candidateEnv,
-                        PLURNK_SERVICE_DB_PATH: dbPath,
-                    },
-                    host: "127.0.0.1",
-                    port: 0,
-                    readyTimeoutMs: 60_000,
-                    stopGraceMs: 5_000,
-                    onOutput: (_stream, chunk) => {
-                        writeFileSync(daemonLogFd, chunk);
-                    },
-                });
-            } finally {
-                closeSync(daemonLogFd);
+            writeFileSync(join(workspaceDir, ".preflight.plurnk"), buildAppWorldPreflightScript(aliases));
+            const containerExit = await runContainer({
+                trial: trialDir,
+                runtime: opts.runtime.path,
+                repository: workspaceDir,
+                agent: agentDir,
+                image: opts.imageId,
+                cpus: opts.cpus,
+                memoryMb: opts.memoryMb,
+                loopbackPorts: [bridge.ready.port],
+                modelProxies: [],
+                preflight: false,
+                argv: [
+                    "plurnk",
+                    "--json",
+                    "--yolo",
+                    "--project-root", "/testbed",
+                    "script", "/testbed/.preflight.plurnk",
+                ],
+                env: candidateEnv,
+            }, {
+                disableSlotLease: true,
+                signal: opts.signal,
+                timeoutMs: opts.overheadSeconds * 1_000,
+            });
+            if (containerExit.status !== 0) {
+                throw new Error(
+                    `AppWorld container preflight failed (${containerExit.status ?? containerExit.signal ?? "unknown"}); see ${trialDir}/container.stderr.log and ${agentDir}/plurnk.stderr.log`,
+                );
             }
+            const executionRecord = JSON.parse(
+                readFileSync(join(trialDir, "candidate-execution.json"), "utf8"),
+            ) as { network?: { network_mode?: string; allowed_hosts?: unknown[] } };
+            if (executionRecord.network?.network_mode !== "no-network") {
+                throw new Error(`Expected no-network container policy, got ${JSON.stringify(executionRecord.network)}`);
+            }
+            const containerCatalog = verifyContainerPreflightCatalog(
+                readFileSync(join(agentDir, "plurnk.stdout.log"), "utf8"),
+                aliases,
+                bridge.ready.totalTools,
+            );
             const preflightRecord = {
                 ok: true,
                 taskId: opts.taskMeta.taskId,
+                image: opts.image,
+                imageId: opts.imageId,
+                networkMode: executionRecord.network.network_mode,
+                localExecutors: [...LOCAL_STOCK_EXECUTORS],
                 topology: opts.topology,
                 outputType: opts.outputType,
                 serverCount: Object.keys(bridge.ready.servers).length,
                 totalTools: mcpProbe.totalTools,
                 serverToolCounts: mcpProbe.serverToolCounts,
+                containerServerToolCounts: containerCatalog.serverToolCounts,
                 simulatedClock: mcpProbe.simulatedClock,
                 activeTaskInstruction: mcpProbe.activeTaskInstruction,
-                daemon: { host: daemon.host, port: daemon.port },
                 appworldRevision: opts.appworldRevision,
                 sources: opts.sources,
             };
@@ -551,7 +606,7 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
                 mcpAliases: aliases,
             };
         } finally {
-            await daemon?.stop().catch(() => undefined);
+            await slotLease?.release().catch(() => undefined);
             await bridge.stopAndFinish().catch(() => undefined);
         }
     }
@@ -563,6 +618,11 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
         taskId: opts.taskMeta.taskId,
         scenarioId: opts.taskMeta.scenarioId,
         dataset: opts.dataset,
+        image: opts.image,
+        imageId: opts.imageId,
+        cpus: opts.cpus,
+        memoryMb: opts.memoryMb,
+        localExecutors: [...LOCAL_STOCK_EXECUTORS],
         topology: opts.topology,
         outputType: opts.outputType,
         serverCount: Object.keys(bridge.ready.servers).length,
@@ -580,106 +640,40 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
     };
     writeJson(join(trialDir, "provenance.json"), provenanceBase);
 
-    const slotLease = opts.loopbackPorts.length > 0
-        ? await acquireLoopbackSlotLeases(opts.loopbackPorts, { signal: opts.signal })
-        : null;
-
+    const bridgedPorts = [...new Set([...opts.modelTransport.loopbackPorts, bridge.ready.port])]
+        .sort((a, b) => a - b);
     const startedAt = new Date();
     const stdoutPath = join(agentDir, "plurnk.stdout.log");
-    const stderrPath = join(agentDir, "plurnk.stderr.log");
-    let daemon: { host: string; port: number; stop(): Promise<void> } | undefined;
-    let clientResult: CandidateExit = { status: 1, signal: null, timedOut: false };
+    let clientResult;
 
     try {
-        const daemonLogFd = openSync(daemonLogPath, "w");
         try {
-            daemon = await Launch.start({
-                command: [process.execPath, `--env-file=${envTestPath}`, serviceBin, "start"],
-                cwd: workspaceDir,
-                env: {
-                    ...candidateEnv,
-                    PLURNK_SERVICE_DB_PATH: dbPath,
-                },
-                host: "127.0.0.1",
-                port: 0,
-                readyTimeoutMs: 60_000,
-                stopGraceMs: 5_000,
-                onOutput: (_stream, chunk) => {
-                    writeFileSync(daemonLogFd, chunk);
-                },
+            clientResult = await runContainer({
+                trial: trialDir,
+                runtime: opts.runtime.path,
+                repository: workspaceDir,
+                agent: agentDir,
+                image: opts.imageId,
+                cpus: opts.cpus,
+                memoryMb: opts.memoryMb,
+                loopbackPorts: bridgedPorts,
+                modelProxies: opts.modelTransport.modelProxies,
+                preflight: false,
+                argv: candidateArgv("/testbed", opts.timeoutSeconds, prompt, opts.maxTurns),
+                env: candidateEnv,
+            }, {
+                disableSlotLease: true,
+                signal: opts.signal,
+                ...(opts.timeoutSeconds === -1
+                    ? {}
+                    : { timeoutMs: (opts.timeoutSeconds + opts.overheadSeconds) * 1_000 }),
             });
-
-            const argv = candidateArgv(workspaceDir, opts.timeoutSeconds, prompt, opts.maxTurns).slice(1);
-            const stdoutFd = openSync(stdoutPath, "w");
-            const stderrFd = openSync(stderrPath, "w");
-            try {
-                const clientChild = spawn(
-                    process.execPath,
-                    [clientBin, ...argv],
-                    {
-                        cwd: workspaceDir,
-                        env: {
-                            ...candidateEnv,
-                            PLURNK_HOST: daemon.host,
-                            PLURNK_PORT: String(daemon.port),
-                        },
-                        stdio: ["ignore", stdoutFd, stderrFd],
-                    },
-                );
-
-                let timedOut = false;
-                let cancelled = false;
-                let spawnError: Error | undefined;
-                const watchdogMs = opts.timeoutSeconds === -1
-                    ? undefined
-                    : (opts.timeoutSeconds + opts.overheadSeconds) * 1_000;
-                const timer = watchdogMs === undefined
-                    ? undefined
-                    : setTimeout(() => {
-                        timedOut = true;
-                        clientChild.kill("SIGTERM");
-                    }, watchdogMs);
-                const onAbort = () => {
-                    cancelled = true;
-                    clientChild.kill("SIGTERM");
-                };
-                opts.signal?.addEventListener("abort", onAbort, { once: true });
-
-                clientChild.once("error", (err) => {
-                    spawnError = err;
-                });
-                const closed = await new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((accept) => {
-                    clientChild.once("close", (status, sig) => accept({ status, signal: sig }));
-                });
-                if (timer !== undefined) clearTimeout(timer);
-                opts.signal?.removeEventListener("abort", onAbort);
-
-                clientResult = {
-                    status: closed.status,
-                    signal: closed.signal,
-                    timedOut,
-                    cancelled,
-                    ...(spawnError === undefined ? {} : { error: spawnError }),
-                };
-            } finally {
-                closeSync(stdoutFd);
-                closeSync(stderrFd);
-            }
         } finally {
-            closeSync(daemonLogFd);
+            // Release any GPU slot lease as soon as container inference ends so the next
+            // worker can begin while bridge.stopAndFinish() runs AppWorld's unit-test grading.
+            await slotLease?.release().catch(() => undefined);
         }
     } finally {
-        await slotLease?.release().catch(() => undefined);
-        if (daemon !== undefined) {
-            await daemon.stop().catch(() => undefined);
-            if (existsSync(dbPath)) {
-                await Share.write({
-                    openEvidence: EvidenceReader.open,
-                    dbPath,
-                    folder: join(agentDir, "digest"),
-                }).catch(() => undefined);
-            }
-        }
         const bridgeExit = await bridge.stopAndFinish();
         if (bridgeExit !== 0) {
             throw new Error(`AppWorld bridge exited ${bridgeExit} during save/evaluation; see ${bridgeStderrPath}`);
@@ -730,6 +724,10 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<SingleTrialO
             ...provenanceBase,
             publishedRunDir,
         });
+        const executionJson = join(trialDir, "candidate-execution.json");
+        if (existsSync(executionJson)) {
+            cpSync(executionJson, join(publishedRunDir, "candidate-execution.json"));
+        }
     }
 
     const recordPath = publishedRunDir !== null ? join(publishedRunDir, "record.json") : null;
@@ -857,6 +855,17 @@ const main = async (): Promise<void> => {
         throw new Error("--jobs must be a positive integer");
     }
 
+    const image = process.env.PLURNK_BENCH_APPWORLD_IMAGE?.trim() || DEFAULT_APPWORLD_IMAGE;
+    const cpus = Number(process.env.PLURNK_BENCH_APPWORLD_CPUS ?? 2);
+    if (!Number.isSafeInteger(cpus) || cpus <= 0) {
+        throw new Error("PLURNK_BENCH_APPWORLD_CPUS must be a positive integer");
+    }
+    const memoryMb = Number(process.env.PLURNK_BENCH_APPWORLD_MEMORY_MB ?? 4096);
+    if (!Number.isSafeInteger(memoryMb) || memoryMb <= 0) {
+        throw new Error("PLURNK_BENCH_APPWORLD_MEMORY_MB must be a positive integer");
+    }
+    const imageId = dockerImageId(image);
+
     const repository = process.env.PLURNK_BENCH_APPWORLD_SOURCE_REPOSITORY ?? "https://github.com/StonyBrookNLP/appworld.git";
     const revision = process.env.PLURNK_BENCH_APPWORLD_SOURCE_REVISION ?? "42b5bcf3cd334fee33f0c37c02070a9f5807add5";
     const excludeNewer = process.env.PLURNK_BENCH_APPWORLD_EXCLUDE_NEWER ?? "2026-09-04T00:00:00Z";
@@ -942,13 +951,17 @@ const main = async (): Promise<void> => {
             topology,
             outputType,
             model,
+            image,
+            imageId,
+            cpus,
+            memoryMb,
             timeoutSeconds,
             overheadSeconds,
             maxTurns,
             preflight: values.preflight === true,
             runtime,
             routeEnv,
-            loopbackPorts: transport.loopbackPorts,
+            modelTransport: transport,
             sources,
             appworldRevision: revision,
             dataset: selectedDataset ?? null,
@@ -981,6 +994,8 @@ const main = async (): Promise<void> => {
 
     const provenanceSummary = {
         appworldRevision: revision,
+        image,
+        imageId,
         serviceHead: sources.service?.head,
         clientHead: sources.client?.head,
         benchHead: sources.bench?.head,
@@ -990,6 +1005,11 @@ const main = async (): Promise<void> => {
         schemaVersion: 1,
         dataset: selectedDataset,
         experimentName,
+        image,
+        imageId,
+        cpus,
+        memoryMb,
+        localExecutors: [...LOCAL_STOCK_EXECUTORS],
         topology,
         outputType,
         model,
@@ -1041,13 +1061,17 @@ const main = async (): Promise<void> => {
                     topology,
                     outputType,
                     model,
+                    image,
+                    imageId,
+                    cpus,
+                    memoryMb,
                     timeoutSeconds,
                     overheadSeconds,
                     maxTurns,
                     preflight: false,
                     runtime,
                     routeEnv,
-                    loopbackPorts: transport.loopbackPorts,
+                    modelTransport: transport,
                     sources,
                     appworldRevision: revision,
                     dataset: selectedDataset,

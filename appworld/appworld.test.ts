@@ -15,8 +15,12 @@ import {
     type AppWorldTrialTelemetry,
 } from "./report.ts";
 import {
+    DEFAULT_APPWORLD_IMAGE,
+    LOCAL_STOCK_EXECUTORS,
     buildAppWorldCandidateEnv,
+    buildAppWorldPreflightScript,
     buildAppWorldPrompt,
+    verifyContainerPreflightCatalog,
     type AppWorldTaskMeta,
 } from "./run.ts";
 
@@ -33,16 +37,20 @@ const sampleTask: AppWorldTaskMeta = {
     },
 };
 
-test("{§appworld} buildAppWorldPrompt states only persona, verbatim task, and pure-MCP boundary without coaching hints", () => {
+test("{§appworld} buildAppWorldPrompt states persona, verbatim task, and no-network container MCP boundary without disabling local executors or coaching", () => {
     const prompt = buildAppWorldPrompt(sampleTask);
     assert.match(prompt, /Supervisor: Glenn Burton/);
     assert.match(prompt, /<task>\nGive me a comma-separated list of top 4 most played r&b song titles\.\n<\/task>/);
-    assert.match(prompt, /no shell or external web access is available/);
+    assert.match(prompt, /no external network access/);
+    assert.match(prompt, /local files are an empty scratchpad/);
+    assert.match(prompt, /simulated world clock on phone/);
+    assert.match(prompt, /supervisor__complete_task/);
+    assert.doesNotMatch(prompt, /no shell/i);
     assert.doesNotMatch(prompt, /page_index|page_limit|iterate through all pages/i);
     assert.doesNotMatch(prompt, /never a full sentence/i);
 });
 
-test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv enforces pure-MCP loopback confinement without sh", () => {
+test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv keeps stock sh/js/python3 enabled while enforcing loopback MCP confinement and masking ambient tools", () => {
     const servers = {
         supervisor: "http://127.0.0.1:41001/mcp/supervisor",
         spotify: "http://127.0.0.1:41001/mcp/spotify",
@@ -52,6 +60,8 @@ test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv enforces pu
         routeEnv: {
             PLURNK_MODEL: "flash",
             GEMINI_API_KEY: "test-placeholder",
+            PLURNK_EXECS_ONLY: "sh",
+            PLURNK_EXECS_PYTHON3: "0",
         },
         ambientKeys: [
             "PLURNK_MCP_github",
@@ -59,12 +69,9 @@ test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv enforces pu
             "BRAVE_API_KEY",
         ],
         servers,
-        isolatedHome: "/tmp/aw-home",
-        isolatedXdgConfig: "/tmp/aw-cfg",
-        isolatedXdgData: "/tmp/aw-data",
-        isolatedXdgState: "/tmp/aw-state",
     });
 
+    assert.deepEqual(LOCAL_STOCK_EXECUTORS, ["sh", "js", "python3"]);
     assert.deepEqual(aliases, ["supervisor", "spotify", "simplenote"]);
     assert.deepEqual(masked, ["PLURNK_MCP_github", "PLURNK_SKILLS_browser"]);
     assert.equal(env.PLURNK_MCP_github_ENABLED, "0");
@@ -74,11 +81,14 @@ test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv enforces pu
     assert.equal(env.PLURNK_MCP_HTTPS_ONLY, "0");
     assert.equal(env.PLURNK_MCP_HOSTS, JSON.stringify(["127.0.0.1"]));
     assert.equal(env.PLURNK_MCP_WORKSPACE_TRANSPORTS, "");
-    assert.equal(env.PLURNK_EXECS_ONLY, "supervisor,spotify,simplenote");
-    assert.ok(!env.PLURNK_EXECS_ONLY.split(",").includes("sh"));
+    assert.equal(env.PLURNK_EXECS_ONLY, undefined, "PLURNK_EXECS_ONLY must stay unset so stock sh, js, and python3 remain active");
+    assert.equal(env.PLURNK_EXECS_PYTHON3, undefined, "ambient per-executor disables must not strip stock executors");
     assert.equal(env.PLURNK_EXECS_PLURNK_QUESTION, "0");
     assert.equal(env.PLURNK_SCHEMES_HTTP_ENABLED, "0");
     assert.equal(env.PLURNK_SCHEMES_HTTP_HOSTS, "[]");
+    assert.equal(env.PLURNK_SERVICE_ROOTS, "project");
+    assert.equal(env.PLURNK_MEMBERS_workspace, "**");
+    assert.equal(env.PLURNK_MEMBERS_ENABLED, "1");
     assert.deepEqual(JSON.parse(env.PLURNK_MCP_spotify!), {
         type: "streamable-http",
         url: "http://127.0.0.1:41001/mcp/spotify",
@@ -92,10 +102,6 @@ test("{§appworld} buildAppWorldCandidateEnv rejects non-loopback MCP server URL
                 routeEnv: {},
                 ambientKeys: [],
                 servers: { amazon: "http://0.0.0.0:10000/mcp/amazon" },
-                isolatedHome: "/tmp/h",
-                isolatedXdgConfig: "/tmp/c",
-                isolatedXdgData: "/tmp/d",
-                isolatedXdgState: "/tmp/s",
             }),
         /must bind 127\.0\.0\.1/,
     );
@@ -105,12 +111,61 @@ test("{§appworld} buildAppWorldCandidateEnv rejects non-loopback MCP server URL
                 routeEnv: {},
                 ambientKeys: [],
                 servers: { "simple_note": "http://127.0.0.1:10000/mcp/simple_note" },
-                isolatedHome: "/tmp/h",
-                isolatedXdgConfig: "/tmp/c",
-                isolatedXdgData: "/tmp/d",
-                isolatedXdgState: "/tmp/s",
             }),
         /Invalid AppWorld MCP alias/,
+    );
+});
+
+test("{§appworld} verifyContainerPreflightCatalog requires stock sh/js/python3, omits question, and verifies in-container MCP tool counts", () => {
+    const script = buildAppWorldPreflightScript(["supervisor", "phone"]);
+    assert.match(script, /mcp:\/\/\/plurnk\.json.*range: "1,-1"/);
+    assert.match(script, /mcp:\/\/\/supervisor\.json.*range: "1,-1"/);
+    assert.match(script, /mcp:\/\/\/phone\.json.*range: "1,-1"/);
+
+    const validPayload = JSON.stringify({
+        results: [
+            {
+                status: 200,
+                content: JSON.stringify({
+                    tools: [{ name: "read" }, { name: "edit" }, { name: "sh" }, { name: "js" }, { name: "python3" }],
+                }),
+            },
+            {
+                status: 200,
+                content: JSON.stringify({ tools: [{ name: "supervisor__complete_task" }, { name: "supervisor__show_profile" }] }),
+            },
+            {
+                status: 200,
+                content: JSON.stringify({ tools: [{ name: "phone__get_current_date_and_time" }] }),
+            },
+        ],
+    });
+    const verified = verifyContainerPreflightCatalog(validPayload, ["supervisor", "phone"], 3);
+    assert.deepEqual(verified.serverToolCounts, { supervisor: 2, phone: 1 });
+    assert.equal(verified.totalTools, 3);
+
+    // Missing a stock executor fails closed
+    const missingSh = JSON.stringify({
+        results: [
+            { status: 200, content: JSON.stringify({ tools: [{ name: "js" }, { name: "python3" }] }) },
+            { status: 200, content: JSON.stringify({ tools: [{ name: "a" }] }) },
+        ],
+    });
+    assert.throws(
+        () => verifyContainerPreflightCatalog(missingSh, ["supervisor"], 1),
+        /Stock executor 'sh' is missing/,
+    );
+
+    // Leaked interactive question tool fails closed
+    const leakedQuestion = JSON.stringify({
+        results: [
+            { status: 200, content: JSON.stringify({ tools: [{ name: "sh" }, { name: "js" }, { name: "python3" }, { name: "question" }] }) },
+            { status: 200, content: JSON.stringify({ tools: [{ name: "a" }] }) },
+        ],
+    });
+    assert.throws(
+        () => verifyContainerPreflightCatalog(leakedQuestion, ["supervisor"], 1),
+        /unexpectedly exposed 'question'/,
     );
 });
 
@@ -283,8 +338,11 @@ test("{§appworld} verifyPublishableBundle rejects SQLite databases and leaked e
     }
 });
 
-test("{§appworld} committed defaults match AppWorld's official MCP agent protocol (50-turn cap, no artificial wall-clock timeout)", () => {
+test("{§appworld} committed defaults pin the container image and match AppWorld's official MCP agent protocol (50-turn cap, no artificial wall-clock timeout)", () => {
     const defaults = parseEnv(readFileSync(resolve(import.meta.dirname, "..", ".env.defaults"), "utf8"));
+    assert.equal(defaults.PLURNK_BENCH_APPWORLD_IMAGE, DEFAULT_APPWORLD_IMAGE);
+    assert.equal(defaults.PLURNK_BENCH_APPWORLD_CPUS, "2");
+    assert.equal(defaults.PLURNK_BENCH_APPWORLD_MEMORY_MB, "4096");
     assert.equal(defaults.PLURNK_BENCH_APPWORLD_MAX_TURNS, "50");
     assert.equal(defaults.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC, "-1");
     const argv = candidateArgv("/tmp/ws", Number(defaults.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC), "prompt", Number(defaults.PLURNK_BENCH_APPWORLD_MAX_TURNS));
