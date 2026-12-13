@@ -16,11 +16,12 @@ test("{§digest-boundary} deps:check enforces caret range grammar, watched MCP p
     const manifest = JSON.parse(manifestRaw);
     const lockfile = JSON.parse(lockfileRaw);
 
+    const expectedClientPin = manifest.dependencies["@modelcontextprotocol/client"];
     const caretMcp = structuredClone(manifest);
-    caretMcp.dependencies["@modelcontextprotocol/client"] = "^2.4.0";
+    caretMcp.dependencies["@modelcontextprotocol/client"] = `^${expectedClientPin}`;
     assert.ok(
         evaluateDepsPolicy({ policy, manifest: caretMcp, lockfile })
-            .some((v) => v.includes("@modelcontextprotocol/client requires exact pin '2.4.0'")),
+            .some((v) => v.includes(`@modelcontextprotocol/client requires exact pin '${expectedClientPin}'`)),
     );
 
     const exactContracts = structuredClone(manifest);
