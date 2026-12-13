@@ -255,6 +255,16 @@ test("{§swebench-evaluator} remote model proxy strips raw secrets from containe
     t.after(() => { upstream.closeAllConnections(); upstream.close(); });
     const upstreamPort = (upstream.address() as { port: number }).port;
     const upstreamOrigin = `http://0.0.0.0:${upstreamPort}`;
+    const localMcp = createServer(async (req, res) => {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(body);
+    });
+    localMcp.listen(0, "127.0.0.1");
+    await once(localMcp, "listening");
+    t.after(() => { localMcp.closeAllConnections(); localMcp.close(); });
+    const localMcpPort = (localMcp.address() as { port: number }).port;
     const executable = join(root, "fixture.mjs");
     await writeFile(executable, `#!/usr/bin/env node
 import { readFileSync } from "node:fs";
@@ -278,6 +288,13 @@ const authed = await fetch("${upstreamOrigin}/v1/chat/completions", {
 if (authed.status !== 200 || (await authed.text()) !== 'data: {"ok":true}\\n\\n') process.exit(8);
 const queryAuthed = await fetch("${upstreamOrigin}/gzip?key=" + encodeURIComponent(token));
 if (queryAuthed.status !== 200 || (await queryAuthed.text()) !== "compressed-upstream-ok") process.exit(9);
+const passthroughReq = new Request("http://127.0.0.1:${localMcpPort}/mcp/spotify", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: '{"jsonrpc":"2.0","method":"tools/list"}',
+});
+const passthrough = await fetch(passthroughReq);
+if (passthrough.status !== 200 || (await passthrough.text()) !== '{"jsonrpc":"2.0","method":"tools/list"}') process.exit(10);
 console.log("proxied-ok");
 `, { mode: 0o755 });
     const request: ContainerRequest = {
