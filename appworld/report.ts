@@ -7,6 +7,7 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { addSettledUsd, summarizeDigestAccounting, type AccountingSummary } from "../src/accounting.ts";
 import { readDigest } from "../src/digest.ts";
+import { benchmarksHome } from "../src/host-paths.ts";
 import type { BenchRecord } from "../src/record.ts";
 
 export interface AppWorldDigestEntry {
@@ -421,7 +422,11 @@ export const loadTrialTelemetryFromRecord = (
     let mcpToolCalls: number | null = null;
     let mcpToolErrors: number | null = null;
 
-    const digestDir = record.run?.digestDir ?? (record.run?.dbPath ? join(resolve(record.run.dbPath, ".."), "digest") : undefined);
+    const rawDbPath = record.run?.dbPath;
+    const resolvedRunRoot = rawDbPath?.startsWith("run:")
+        ? join(benchmarksHome(), rawDbPath.slice("run:".length))
+        : (rawDbPath ? resolve(rawDbPath, "..") : undefined);
+    const digestDir = record.run?.digestDir ?? (resolvedRunRoot ? join(resolvedRunRoot, "digest") : undefined);
     const digestJsonPath = digestDir ? join(digestDir, "digest.json") : undefined;
     if (digestJsonPath !== undefined && existsSync(digestJsonPath)) {
         const digest = readDigest<AppWorldDigestShape>(digestJsonPath);

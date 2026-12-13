@@ -1024,32 +1024,42 @@ const main = async (): Promise<void> => {
     process.once("SIGTERM", onSig);
 
     let nextIndex = 0;
+    const trialErrors: Array<{ readonly taskId: string; readonly message: string }> = [];
     const worker = async (): Promise<void> => {
         while (!abortController.signal.aborted) {
             const current = nextIndex;
             nextIndex += 1;
             if (current >= pending.length) return;
             const taskMeta = pending[current]!;
-            const outcome = await runSingleTrial({
-                taskMeta,
-                venvPython,
-                appworldRoot,
-                experimentName,
-                topology,
-                outputType,
-                model,
-                timeoutSeconds,
-                overheadSeconds,
-                maxTurns,
-                preflight: false,
-                runtime,
-                routeEnv,
-                loopbackPorts: transport.loopbackPorts,
-                sources,
-                appworldRevision: revision,
-                dataset: selectedDataset,
-                signal: abortController.signal,
-            });
+            let outcome: SingleTrialOutcome;
+            try {
+                outcome = await runSingleTrial({
+                    taskMeta,
+                    venvPython,
+                    appworldRoot,
+                    experimentName,
+                    topology,
+                    outputType,
+                    model,
+                    timeoutSeconds,
+                    overheadSeconds,
+                    maxTurns,
+                    preflight: false,
+                    runtime,
+                    routeEnv,
+                    loopbackPorts: transport.loopbackPorts,
+                    sources,
+                    appworldRevision: revision,
+                    dataset: selectedDataset,
+                    signal: abortController.signal,
+                });
+            } catch (err) {
+                if (abortController.signal.aborted) return;
+                const message = err instanceof Error ? err.message : String(err);
+                trialErrors.push({ taskId: taskMeta.taskId, message });
+                process.stderr.write(`[error] ${taskMeta.taskId}: ${message}\n`);
+                continue;
+            }
             if (outcome.record !== null) {
                 // Strip absolute local DB path inside the portable campaign ledger while
                 // retaining full numeric request/token/cost evidence; the full run<N>
@@ -1081,6 +1091,10 @@ const main = async (): Promise<void> => {
     } finally {
         process.removeListener("SIGINT", onSig);
         process.removeListener("SIGTERM", onSig);
+    }
+    if (trialErrors.length > 0) {
+        writeJson(join(campaignDir, "trial-errors.json"), trialErrors);
+        process.exitCode = 1;
     }
 
     const gradedTaskIds = plannedTasks
