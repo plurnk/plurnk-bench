@@ -667,6 +667,7 @@ def cmd_serve_task(args: argparse.Namespace) -> None:
                 sock.close()
 
     saved = False
+    task_completed = False
     with AppWorld(
         task_id=args.task_id,
         experiment_name=args.experiment_name,
@@ -676,6 +677,7 @@ def cmd_serve_task(args: argparse.Namespace) -> None:
             asyncio.run(serve_async(world))
         finally:
             if not args.preflight:
+                task_completed = bool(world.task_completed())
                 world.save()
                 saved = True
 
@@ -700,7 +702,7 @@ def cmd_serve_task(args: argparse.Namespace) -> None:
                     "taskId": args.task_id,
                     "scenarioId": args.task_id.split("_", 1)[0],
                     "experimentName": args.experiment_name,
-                    "taskCompleted": bool(world.task_completed()),
+                    "taskCompleted": task_completed,
                     "reward": reward_json,
                     "evaluation": tracker_dict,
                 },
