@@ -321,6 +321,9 @@ test("{§publish} a trial's own digest is published verbatim; the installed serv
     assert.equal(rendered.mock.callCount(), 0);
     assert.deepEqual(JSON.parse(readFileSync(join(output!, "digest", "digest.json"), "utf8")), own, "the census the candidate's runtime wrote survives publication");
     assert.equal(readFileSync(join(output!, "digest", "digest.md"), "utf8"), "# rendered by the candidate's runtime\n");
+    const published = JSON.parse(readFileSync(join(output!, "record.json"), "utf8")) as BenchRecord;
+    assert.equal(published.run?.digestDir, join(output!, "digest"), "published record.json points digestDir at the published copy, never jobs/");
+    assert.equal(record.run?.digestDir, join(root, "agent", "digest"), "input record is not mutated");
 });
 }
 

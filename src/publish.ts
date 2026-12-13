@@ -70,9 +70,14 @@ export const digestHasModelTurns = (digestDir: string): boolean =>
 // digest handle re-pointed at the published (copied) DB, so it never references jobs/ scratch.
 export const publishedRecord = (record: BenchRecord, dbPath: string, digest: DigestAccountingInput): BenchRecord => {
     summarizeDigestAccounting(digest);
+    const { digestDir: sourceDigestDir, ...runRest } = record.run ?? {};
     return {
         ...record,
-        run: { ...record.run, dbPath },
+        run: {
+            ...runRest,
+            dbPath,
+            ...(sourceDigestDir === undefined ? {} : { digestDir: join(dirname(dbPath), "digest") }),
+        },
         usage: {
             curationWeight: null,
             curationBudget: null,
