@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
+import { parseEnv } from "node:util";
 import type { BenchRecord } from "../src/record.ts";
+import { candidateArgv } from "../swebench/run.ts";
 import {
     computeScenarioVerdicts,
     countMcpDigestCalls,
@@ -279,4 +281,15 @@ test("{§appworld} verifyPublishableBundle rejects SQLite databases and leaked e
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test("{§appworld} committed defaults match AppWorld's official MCP agent protocol (50-turn cap, no artificial wall-clock timeout)", () => {
+    const defaults = parseEnv(readFileSync(resolve(import.meta.dirname, "..", ".env.defaults"), "utf8"));
+    assert.equal(defaults.PLURNK_BENCH_APPWORLD_MAX_TURNS, "50");
+    assert.equal(defaults.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC, "-1");
+    const argv = candidateArgv("/tmp/ws", Number(defaults.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC), "prompt", Number(defaults.PLURNK_BENCH_APPWORLD_MAX_TURNS));
+    assert.ok(!argv.includes("--timeout-ms"), "official MCP protocol runs without an invented wall-clock cutoff");
+    const maxTurnsIdx = argv.indexOf("--max-turns");
+    assert.notEqual(maxTurnsIdx, -1);
+    assert.equal(argv[maxTurnsIdx + 1], "50");
 });

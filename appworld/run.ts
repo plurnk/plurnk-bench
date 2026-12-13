@@ -836,7 +836,7 @@ const main = async (): Promise<void> => {
 
     const timeoutSeconds = values.timeout !== undefined
         ? Number(values.timeout)
-        : Number(process.env.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC ?? 900);
+        : Number(process.env.PLURNK_BENCH_APPWORLD_CANDIDATE_TIMEOUT_SEC ?? -1);
     if (!Number.isSafeInteger(timeoutSeconds) || timeoutSeconds === 0 || timeoutSeconds < -1) {
         throw new Error("--timeout must be a positive integer or -1");
     }
@@ -846,7 +846,7 @@ const main = async (): Promise<void> => {
     }
     const maxTurns = values["max-turns"] !== undefined
         ? Number(values["max-turns"])
-        : Number(process.env.PLURNK_BENCH_APPWORLD_MAX_TURNS ?? 60);
+        : Number(process.env.PLURNK_BENCH_APPWORLD_MAX_TURNS ?? 50);
     if (!Number.isSafeInteger(maxTurns) || maxTurns <= 0) {
         throw new Error("--max-turns must be a positive integer");
     }
