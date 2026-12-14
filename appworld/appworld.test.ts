@@ -37,7 +37,7 @@ const sampleTask: AppWorldTaskMeta = {
     },
 };
 
-test("{§appworld} buildAppWorldPrompt states persona, verbatim task, and no-network container MCP boundary without disabling local executors or coaching", () => {
+test("{§appworld} buildAppWorldPrompt states persona, verbatim task, container MCP boundary, and official complete_task output contract without pagination or few-shot coaching", () => {
     const prompt = buildAppWorldPrompt(sampleTask);
     assert.match(prompt, /Supervisor: Glenn Burton/);
     assert.match(prompt, /<task>\nGive me a comma-separated list of top 4 most played r&b song titles\.\n<\/task>/);
@@ -45,9 +45,12 @@ test("{§appworld} buildAppWorldPrompt states persona, verbatim task, and no-net
     assert.match(prompt, /local files are an empty scratchpad/);
     assert.match(prompt, /simulated world clock on phone/);
     assert.match(prompt, /supervisor__complete_task/);
+    assert.match(prompt, /minimal requested value in `answer`.*not a full sentence/);
+    assert.match(prompt, /omit `answer` \(or pass `null`\)/);
+    assert.match(prompt, /status="fail"/);
     assert.doesNotMatch(prompt, /no shell/i);
     assert.doesNotMatch(prompt, /page_index|page_limit|iterate through all pages/i);
-    assert.doesNotMatch(prompt, /never a full sentence/i);
+    assert.doesNotMatch(prompt, /worked-out examples|tutorial/i);
 });
 
 test("{§appworld} {§benchlet-diagnostic} buildAppWorldCandidateEnv keeps stock sh/js/python3 enabled while enforcing loopback MCP confinement and masking ambient tools", () => {
