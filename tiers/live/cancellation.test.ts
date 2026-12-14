@@ -32,7 +32,7 @@ test("live: cancellation settles an active model request", async (t) => {
                                 const inference = turns.find(({ kind }) => kind === "inference");
                                 if (inference === undefined) return [];
                                 const reqs = await s.db.test_provider_requests.all<{ state: string }>({ turn_id: inference.id });
-                                return reqs.filter(({ state }) => state === "open");
+                                return reqs.filter(({ state }) => state === "pending");
                             },
                             (openReqs) => openReqs.length >= 1 || cancelling,
                             { timeoutMs: 5_000, intervalMs: 5 },
