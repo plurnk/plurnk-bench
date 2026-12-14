@@ -25,7 +25,7 @@
     "dependencies": {
         "@modelcontextprotocol/client": "2.5.0",
         "@modelcontextprotocol/server": "2.5.0",
-        "@plurnk/plurnk-contracts": "^12.4.0",
+        "@plurnk/plurnk-contracts": "^13.0.0",
         "@plurnk/plurnk-digest": "^4.0.5",
         "@plurnk/plurnk-models": "^4.2.2",
         "@plurnk/plurnk-service": "^12.4.0",
