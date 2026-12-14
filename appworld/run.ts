@@ -89,9 +89,9 @@ export const DEFAULT_APPWORLD_IMAGE =
 export const LOCAL_STOCK_EXECUTORS = ["sh", "js", "python3"] as const;
 
 // {§appworld}: minimal environment-boundary wrapper — states only the task's
-// assigned supervisor persona, the verbatim task instruction, and the no-network
-// container + MCP boundary (no coaching on pagination, schemas, or answer formatting,
-// which live in the MCP servers' own tool schemas).
+// assigned supervisor persona, the verbatim task instruction, the no-network
+// container + MCP boundary, and AppWorld's official supervisor__complete_task
+// output contract (no coaching on pagination, app schemas, or few-shot examples).
 export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
     `Supervisor: ${task.supervisor.firstName} ${task.supervisor.lastName} (email: ${task.supervisor.email}, phone: ${task.supervisor.phoneNumber})`,
     "",
@@ -100,7 +100,10 @@ export const buildAppWorldPrompt = (task: AppWorldTaskMeta): string => [
     "</task>",
     "",
     "Complete this task autonomously on the supervisor's behalf in this airgapped container (no external network access; local files are an empty scratchpad, while all simulated user apps—including filesystem, contacts, and the simulated world clock on phone—live on the connected MCP servers).",
-    "Record task completion by calling `supervisor__complete_task` on the `supervisor` MCP server before finishing.",
+    "Record task completion by calling `supervisor__complete_task` on the `supervisor` MCP server before finishing:",
+    "- If the task asks for an answer, pass only the minimal requested value in `answer` (entity, number as digits, or direct value—not a full sentence).",
+    "- If no answer is requested (action-only task), omit `answer` (or pass `null`).",
+    "- If the task cannot be completed, call `supervisor__complete_task` with `status=\"fail\"`.",
 ].join("\n");
 
 // {§appworld} {§swebench-evaluator} {§benchlet-diagnostic}: in-container daemon
