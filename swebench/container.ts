@@ -256,6 +256,8 @@ const renderModelProxyScript = (routes: ReadonlyArray<readonly [string, string]>
 
 export async function runContainer(request: ContainerRequest, {
     signal, timeoutMs, python = defaultHarborPython(),
+    script = join(import.meta.dirname, "container.py"),
+    extra,
     slotRoot,
     disableSlotLease = false,
     onSlotAcquired,
@@ -263,6 +265,8 @@ export async function runContainer(request: ContainerRequest, {
     signal?: AbortSignal;
     timeoutMs?: number;
     python?: string;
+    script?: string;
+    extra?: Readonly<Record<string, unknown>>;
     slotRoot?: string;
     disableSlotLease?: boolean;
     onSlotAcquired?: () => void;
@@ -372,12 +376,13 @@ export async function runContainer(request: ContainerRequest, {
         }
         const stdout = createWriteStream(join(request.trial, "container.stdout.log"));
         const stderr = createWriteStream(join(request.trial, "container.stderr.log"));
-        const child = spawn(python, [join(import.meta.dirname, "container.py")], { stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawn(python, [script], { stdio: ["pipe", "pipe", "pipe"] });
         child.stdout.pipe(stdout);
         child.stderr.pipe(stderr);
         const { modelProxies: _omittedProxies, ...wireRequest } = request;
         child.stdin.end(JSON.stringify({
             ...wireRequest,
+            ...(extra ?? {}),
             env: containerEnv,
             ...(ports.length > 0 ? { loopbackPorts: ports } : {}),
             ...(proxyOrigins.length > 0 ? { modelProxyOrigins: proxyOrigins } : {}),
