@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { candidateArgv } from "../swebench/run.ts";
 import type { BenchRecord } from "../src/record.ts";
 import {
     renderMcpMarkReportMarkdown,
@@ -89,4 +92,13 @@ test("{§mcpmark} summarizeMcpMarkCampaign aggregates pass rate by service and c
     assert.match(md, /By Service/);
     assert.match(md, /`filesystem`/);
     assert.match(md, /`postgres`/);
+});
+
+test("{§mcpmark} committed defaults match official MCPMark pipeline bounds (3600s timeout, uncapped turns)", () => {
+    const defaults = readFileSync(join(import.meta.dirname, "..", ".env.defaults"), "utf8");
+    assert.match(defaults, /^PLURNK_BENCH_MCPMARK_CANDIDATE_TIMEOUT_SEC=3600$/m);
+    assert.match(defaults, /^PLURNK_BENCH_MCPMARK_MAX_TURNS=-1$/m);
+    const argv = candidateArgv("/testbed", 3600, "solve", -1);
+    assert.equal(argv.includes("--max-turns"), false);
+    assert.equal(argv[argv.indexOf("--timeout-ms") + 1], "3600000");
 });

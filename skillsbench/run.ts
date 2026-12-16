@@ -604,8 +604,8 @@ const main = async () => {
     const runtime = await prepareRuntime({ kind: "plurnk", serviceRoot, clientRoot, sources });
 
     const model = values.model ?? selectedModel();
-    const maxTurns = Number(values["max-turns"] ?? process.env.PLURNK_BENCH_SKILLSBENCH_MAX_TURNS ?? 40);
-    const maxTimeoutSec = Number(values.timeout ?? process.env.PLURNK_BENCH_SKILLSBENCH_CANDIDATE_TIMEOUT_SEC ?? 900);
+    const maxTurns = Number(values["max-turns"] ?? process.env.PLURNK_BENCH_SKILLSBENCH_MAX_TURNS ?? -1);
+    const maxTimeoutSec = Number(values.timeout ?? process.env.PLURNK_BENCH_SKILLSBENCH_CANDIDATE_TIMEOUT_SEC ?? -1);
     const overheadSec = Number(process.env.PLURNK_BENCH_SKILLSBENCH_CANDIDATE_OVERHEAD_SEC ?? 300);
     const jobs = Math.max(1, Number(values.jobs ?? "1"));
 

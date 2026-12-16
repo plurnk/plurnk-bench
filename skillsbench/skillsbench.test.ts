@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { candidateArgv } from "../swebench/run.ts";
 import type { BenchRecord } from "../src/record.ts";
 import {
     countSkillDigestUsage,
@@ -142,4 +145,13 @@ test("{§skillsbench} paired campaign summary computes Skill Lift, McNemar count
         new Set(["s2"]),
     );
     assert.deepEqual(usage, { reads: 1, execs: 1 });
+});
+
+test("{§skillsbench} committed defaults match official SkillsBench bounds (no artificial turn cap or lower timeout ceiling)", () => {
+    const defaults = readFileSync(join(import.meta.dirname, "..", ".env.defaults"), "utf8");
+    assert.match(defaults, /^PLURNK_BENCH_SKILLSBENCH_CANDIDATE_TIMEOUT_SEC=-1$/m);
+    assert.match(defaults, /^PLURNK_BENCH_SKILLSBENCH_MAX_TURNS=-1$/m);
+    const argv = candidateArgv("/app", 1800, "solve", -1);
+    assert.equal(argv.includes("--max-turns"), false);
+    assert.ok(argv.includes("--timeout-ms"));
 });

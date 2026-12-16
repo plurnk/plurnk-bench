@@ -628,9 +628,9 @@ const main = async () => {
     const image = process.env.PLURNK_BENCH_MCPMARK_IMAGE ?? DEFAULT_MCPMARK_IMAGE;
     const cpus = Number(process.env.PLURNK_BENCH_MCPMARK_CPUS ?? 2);
     const memoryMb = Number(process.env.PLURNK_BENCH_MCPMARK_MEMORY_MB ?? 4096);
-    const timeoutSec = Number(values.timeout ?? process.env.PLURNK_BENCH_MCPMARK_CANDIDATE_TIMEOUT_SEC ?? 600);
+    const timeoutSec = Number(values.timeout ?? process.env.PLURNK_BENCH_MCPMARK_CANDIDATE_TIMEOUT_SEC ?? 3600);
     const overheadSec = Number(process.env.PLURNK_BENCH_MCPMARK_CANDIDATE_OVERHEAD_SEC ?? 300);
-    const maxTurns = Number(values["max-turns"] ?? process.env.PLURNK_BENCH_MCPMARK_MAX_TURNS ?? 40);
+    const maxTurns = Number(values["max-turns"] ?? process.env.PLURNK_BENCH_MCPMARK_MAX_TURNS ?? -1);
     const model = values.model ?? selectedModel();
 
     const serviceRoot = resolveFrom(

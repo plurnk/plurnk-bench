@@ -68,7 +68,7 @@ export const candidateArgv = (
     "plurnk",
     "--json",
     "--yolo",
-    "--max-turns", String(turnCap),
+    ...(turnCap === -1 ? [] : ["--max-turns", String(turnCap)]),
     "--project-root", repository,
     ...(timeout === -1 ? [] : ["--timeout-ms", String(timeout * 1_000)]),
     "--", instruction,
