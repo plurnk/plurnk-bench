@@ -140,16 +140,13 @@ export const loadSkillsBenchTrialTelemetry = (
     let accounting: AccountingSummary | null = null;
     let skillReads: number | null = null;
     let skillExecs: number | null = null;
-    if (digestDir && existsSync(join(digestDir, "digest.json"))) {
-        try {
-            const digest = readDigest(digestDir) as unknown as SkillDigestShape;
-            accounting = summarizeDigestAccounting(digest);
-            const usage = countSkillDigestUsage(digest.log_entries, new Set(meta.skillNames));
-            skillReads = usage.reads;
-            skillExecs = usage.execs;
-        } catch {
-            accounting = null;
-        }
+    const digestPath = digestDir ? join(digestDir, "digest.json") : null;
+    if (digestPath && existsSync(digestPath)) {
+        const digest = readDigest<SkillDigestShape>(digestPath);
+        accounting = summarizeDigestAccounting(digest);
+        const usage = countSkillDigestUsage(digest.log_entries, new Set(meta.skillNames));
+        skillReads = usage.reads;
+        skillExecs = usage.execs;
     }
     return {
         taskId: record.taskId,
@@ -221,18 +218,24 @@ const summarizeArm = (
         if (acc) {
             providerRequests += acc.providerRequests;
             if (acc.providerRequests > 0) requests.push(acc.providerRequests);
-            if (acc.inputTokens !== null) { inputTokens += acc.inputTokens; inputReported += 1; }
-            if (acc.outputTokens !== null) { outputTokens += acc.outputTokens; outputReported += 1; }
-            if (acc.cacheReadTokens !== null) { cacheReadTokens += acc.cacheReadTokens; cacheReported += 1; }
-            if (acc.cacheReadTokenRatio !== null) cacheRatios.push(acc.cacheReadTokenRatio);
-            if (acc.totalCostUsd !== null) {
-                settledCosts.push(acc.totalCostUsd);
-                costs.push(Number(acc.totalCostUsd));
+            const inTok = acc.usage?.inputTokens ?? rec.usage?.accounting?.usage?.inputTokens;
+            const outTok = acc.usage?.outputTokens ?? rec.usage?.accounting?.usage?.outputTokens;
+            const cacheTok = acc.usage?.inputTokenDetails?.cacheReadTokens
+                ?? rec.usage?.accounting?.usage?.inputTokenDetails?.cacheReadTokens;
+            if (inTok !== undefined) { inputTokens += inTok; inputReported += 1; }
+            if (outTok !== undefined) { outputTokens += outTok; outputReported += 1; }
+            if (cacheTok !== undefined) { cacheReadTokens += cacheTok; cacheReported += 1; }
+            const cacheRatio = acc.cacheEffectiveness?.cacheReadTokenRatio ?? null;
+            if (cacheRatio !== null) cacheRatios.push(cacheRatio);
+            const knownCost = acc.knownCostUsd ?? acc.costUsd ?? rec.usage?.accounting?.knownCostUsd ?? rec.usage?.accounting?.costUsd ?? null;
+            if (knownCost !== null) {
+                settledCosts.push(knownCost);
+                costs.push(Number(knownCost));
             }
         }
     }
 
-    const knownCostUsd = settledCosts.length > 0 ? addSettledUsd(settledCosts) : null;
+    const knownCostUsd = settledCosts.length > 0 ? addSettledUsd(...settledCosts) : null;
     const costUsd = settledCosts.length === rows.length && rows.length > 0 ? knownCostUsd : null;
     const costPerSolveUsd = knownCostUsd !== null && passed > 0 ? Number(knownCostUsd) / passed : null;
 
@@ -463,7 +466,12 @@ const main = () => {
         ? readFileSync(recordsPath, "utf8")
             .split("\n")
             .filter((line) => line.trim().length > 0)
-            .map((line) => JSON.parse(line) as SkillsBenchTrialRow)
+            .map((line) => {
+                const parsed = JSON.parse(line) as SkillsBenchTrialRow;
+                return parsed.accounting === null && parsed.record.run?.digestDir
+                    ? loadSkillsBenchTrialTelemetry(parsed.record, parsed, parsed.condition)
+                    : parsed;
+            })
         : [];
     const summary = summarizeSkillsBenchCampaign({
         taskSet: campaign.taskSet,
