@@ -12,6 +12,7 @@ result with the benchmark's evaluator, and retain the evidence needed to explain
 | [SWE-bench Lite](swebench/README.md) | Pinned repository issues, the official evaluator, repeatable campaigns (`ht30`, `gimpbench`), and native Pi comparisons. |
 | [AppWorld](appworld/README.md) | 10 simultaneous SaaS-style MCP servers (469 unfiltered tools) bridged into an airgapped `no-network` container running stock Plurnk (`sh`, `js`, `python3`), graded by AppWorld's deterministic SQLite state & collateral-damage oracle (`TGC` / `SGC`). |
 | [SkillsBench](skillsbench/README.md) | 87 pinned `skillsbench-v1.1` tasks inside official prebuilt Docker images comparing paired `no_skills` vs `with_skills` arms (`skill://<name>/`) and measuring Skill Lift with each task's `/verifier/test.sh`. |
+| [MCPMark](mcpmark/README.md) | 51 deterministic zero-key local MCPMark Verified tasks (`filesystem` 30 + `postgres` 21) bridging pinned upstream MCP servers into an airgapped `no-network` container and grading with `verify.py`. |
 | [DeepSWE](deepswe/README.md) | Tasks through Pier, plus a host-side diagnostic benchlet and mini-swe-agent comparisons. |
 | [Terminal-Bench / FrontierHarness](terminal_bench/README.md) | Tasks through Harbor and the checked-in FrontierHarness selection. |
 
