@@ -6,6 +6,7 @@
 // copied into the container only after agent exit, and emits forensic runs + publishable bundles.
 
 import { spawnSync } from "node:child_process";
+import { availableParallelism, totalmem } from "node:os";
 import {
     appendFileSync,
     cpSync,
@@ -273,6 +274,14 @@ const ensureDockerImage = (imageRef: string): string => {
     return dockerImageId(imageRef);
 };
 
+export const taskContainerResources = (task: { readonly cpus: number; readonly memoryMb: number }): {
+    readonly cpus: number;
+    readonly memoryMb: number;
+} => ({
+    cpus: Math.min(availableParallelism(), Math.max(1, Math.round(task.cpus))),
+    memoryMb: Math.min(Math.floor(totalmem() / (1024 * 1024)), Math.max(2048, Math.round(task.memoryMb))),
+});
+
 interface RunSingleTrialOptions {
     readonly task: ParsedSkillsBenchTask;
     readonly condition: SkillsBenchCondition;
@@ -333,8 +342,7 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<{
     });
     writeJson(join(trialDir, "runtime.json"), opts.runtime.provenance);
 
-    const cpus = Math.min(4, Math.max(1, Math.round(opts.task.cpus)));
-    const memoryMb = Math.min(8192, Math.max(2048, Math.round(opts.task.memoryMb)));
+    const { cpus, memoryMb } = taskContainerResources(opts.task);
 
     if (opts.preflight) {
         const scriptPath = join(agentDir, "preflight.plurnk");

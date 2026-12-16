@@ -14,6 +14,7 @@ import {
 import {
     buildSkillsBenchCandidateEnv,
     parseTaskMarkdown,
+    taskContainerResources,
     verifySkillsBenchPreflight,
 } from "./run.ts";
 
@@ -154,4 +155,7 @@ test("{§skillsbench} committed defaults match official SkillsBench bounds (no a
     const argv = candidateArgv("/app", 1800, "solve", -1);
     assert.equal(argv.includes("--max-turns"), false);
     assert.ok(argv.includes("--timeout-ms"));
+    const heavy = taskContainerResources({ cpus: 8, memoryMb: 24576 });
+    assert.equal(heavy.cpus, Math.min(8, heavy.cpus));
+    assert.ok(heavy.memoryMb > 8192);
 });
