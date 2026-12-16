@@ -115,10 +115,12 @@ test("{§skillsbench} paired campaign summary computes Skill Lift, McNemar count
         { taskId: "t2", condition: "no_skills", category: "swe", difficulty: "hard", skillNames: ["s2"], record: mkRecord("t2", 0, 0.2), accounting: null, skillReads: 0, skillExecs: 0 },
         { taskId: "t2", condition: "with_skills", category: "swe", difficulty: "hard", skillNames: ["s2"], record: mkRecord("t2", 1, 1.0), accounting: null, skillReads: 2, skillExecs: 1 },
         { taskId: "t3", condition: "no_skills", category: "ops", difficulty: "hard", skillNames: ["s3"], record: mkRecord("t3", 0, 0.0), accounting: null, skillReads: 0, skillExecs: 0 },
-        { taskId: "t3", condition: "with_skills", category: "ops", difficulty: "hard", skillNames: ["s3"], record: mkRecord("t3", 0, 0.5), accounting: null, skillReads: 0, skillExecs: 0 },
+        { taskId: "t3", condition: "with_skills", category: "ops", difficulty: "hard", skillNames: ["s3"], record: { ...mkRecord("t3", 0, 0.5), outcome: "timeout" }, accounting: null, skillReads: 0, skillExecs: 0 },
     ];
     const summary = summarizeSkillsBenchCampaign({ taskSet: "test", model: "rtx5070", tasks, rows });
     assert.equal(summary.arms.no_skills?.passedTasks, 1);
+    assert.equal(summary.arms.with_skills?.gradedTasks, 3);
+    assert.equal(summary.arms.with_skills?.failedTasks, 1);
     assert.equal(summary.arms.with_skills?.passedTasks, 2);
     assert.equal(summary.arms.with_skills?.skillAdoptionRate, 2 / 3);
     assert.equal(summary.paired?.gainedWithSkills, 1);

@@ -162,7 +162,7 @@ export const loadSkillsBenchTrialTelemetry = (
 };
 
 const isGraded = (r: BenchRecord): boolean =>
-    r.reward !== undefined && (r.outcome === "pass" || r.outcome === "fail" || r.reward === 1);
+    r.reward !== undefined && (r.outcome === "pass" || r.outcome === "fail" || r.outcome === "timeout" || r.reward === 1);
 
 const summarizeArm = (
     condition: SkillsBenchCondition,

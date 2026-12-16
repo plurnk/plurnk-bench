@@ -76,7 +76,7 @@ test("{§mcpmark} summarizeMcpMarkCampaign aggregates pass rate by service and c
     });
     const rows: McpMarkTrialRow[] = [
         { ...tasks[0]!, record: mk("desktop/t1", 1), accounting: null, mcpToolCalls: 8, mcpToolErrors: 1 },
-        { ...tasks[1]!, record: mk("chinook/t2", 0), accounting: null, mcpToolCalls: 5, mcpToolErrors: 0 },
+        { ...tasks[1]!, record: { ...mk("chinook/t2", 0), outcome: "timeout" }, accounting: null, mcpToolCalls: 5, mcpToolErrors: 0 },
     ];
     const summary = summarizeMcpMarkCampaign({ serviceFilter: "all", model: "rtx5070", tasks, rows });
     assert.equal(summary.passedTasks, 1);
