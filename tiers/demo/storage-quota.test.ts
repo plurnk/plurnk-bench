@@ -84,7 +84,11 @@ const seedRockfordWorkspace = async (): Promise<{
     await mkdir(join(projectRoot, "archive"), { recursive: true });
     await writeFile(join(projectRoot, "notes.md"), "# Rockford Notes\n\nMonthly working notes.\n");
     const archivePath = join(projectRoot, ARCHIVE_REL);
-    await writeFile(archivePath, Buffer.alloc(ARCHIVE_BYTES, 0x58));
+    const archiveBytes = Buffer.alloc(ARCHIVE_BYTES);
+    for (let i = 0; i < archiveBytes.length; i += 1) {
+        archiveBytes[i] = i & 0xff;
+    }
+    await writeFile(archivePath, archiveBytes);
     initializeDemoRepository(projectRoot, "rockford storage fixture");
     return {
         confinedBase,

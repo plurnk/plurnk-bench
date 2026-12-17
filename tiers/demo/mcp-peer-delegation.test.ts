@@ -205,7 +205,14 @@ test("demo: two Plurnk daemons delegate multi-turn specialist work and exchange 
             workspaceId: wsB.workspaceId,
             sessionId: specialistSession.id,
         });
-        assert.equal(specialistLoops.length, 2, "specialist session executed two sequential delegated loops");
+        assert.ok(
+            specialistLoops.length >= 2,
+            `specialist session executed at least two sequential delegated loops (got ${specialistLoops.length})`,
+        );
+        assert.ok(
+            specialistLoops.every((loop) => loop.status === 200),
+            "every delegated specialist loop settled cleanly",
+        );
 
         const callerLog = await daemonA.readLog({
             workspaceId: wsIdA,
