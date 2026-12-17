@@ -59,9 +59,21 @@ test("{§skillsbench} buildSkillsBenchCandidateEnv toggles discovery roots clean
         routeEnv: { PLURNK_MODEL: "rtx5070" },
         ambientKeys: ["PLURNK_SKILLS_custom"],
         condition: "with_skills",
+        networkMode: "public",
     });
     assert.equal(withSkills.env.PLURNK_SERVICE_ROOTS, "global");
     assert.equal(withSkills.env.PLURNK_SKILLS_ENABLED, "1");
+    assert.equal(withSkills.env.PLURNK_SERVICE_FILE_CREATE_SCOPE, "anywhere");
+    assert.equal(withSkills.env.PLURNK_SCHEMES_HTTP_ENABLED, "1");
+
+    const offline = buildSkillsBenchCandidateEnv({
+        routeEnv: { PLURNK_MODEL: "rtx5070" },
+        ambientKeys: [],
+        condition: "no_skills",
+        networkMode: "no-network",
+    });
+    assert.equal(offline.env.PLURNK_SERVICE_FILE_CREATE_SCOPE, "anywhere");
+    assert.equal(offline.env.PLURNK_SCHEMES_HTTP_ENABLED, "0");
 });
 
 test("{§skillsbench} verifySkillsBenchPreflight enforces zero leak in no_skills and full discovery in with_skills", () => {

@@ -114,6 +114,7 @@ export const buildSkillsBenchCandidateEnv = (options: {
     readonly routeEnv: NodeJS.ProcessEnv;
     readonly ambientKeys: Iterable<string>;
     readonly condition: SkillsBenchCondition;
+    readonly networkMode?: "public" | "no-network";
 }): {
     readonly env: NodeJS.ProcessEnv;
     readonly masked: readonly string[];
@@ -133,6 +134,8 @@ export const buildSkillsBenchCandidateEnv = (options: {
         PLURNK_SERVICE_ROOTS: options.condition === "with_skills" ? "global" : "",
         PLURNK_EXECS_PLURNK_QUESTION: "0",
         PLURNK_SERVICE_PROPOSALS: "accept",
+        PLURNK_SERVICE_FILE_CREATE_SCOPE: "anywhere",
+        PLURNK_SCHEMES_HTTP_ENABLED: options.networkMode === "public" ? "1" : "0",
         PLURNK_SERVICE_POLICY: "",
         PLURNK_MEMBERS_workspace: "**",
         PLURNK_MEMBERS_ENABLED: "1",
@@ -332,6 +335,7 @@ const runSingleTrial = async (opts: RunSingleTrialOptions): Promise<{
         routeEnv: opts.routeEnv,
         ambientKeys: Object.keys(process.env),
         condition: opts.condition,
+        networkMode: opts.task.networkMode,
     });
     writeJson(join(trialDir, "candidate-isolation.json"), {
         condition: opts.condition,
