@@ -186,7 +186,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> None:
             subprocess.run(["git", "-C", str(source_dir), "fetch", "--depth", "1", "origin", args.revision], check=True)
             subprocess.run(["git", "-C", str(source_dir), "checkout", args.revision], check=True)
 
-    marker = venv_dir / ".mcpmark-ready-v2"
+    marker = venv_dir / ".mcpmark-ready-v3"
     if not marker.is_file() or not python_bin.is_file():
         subprocess.run(["uv", "venv", "--clear", "--python", args.python_version, str(venv_dir)], check=True)
         # Upstream postgres-mcp==0.3.0 pins pglast==7.2.0 (deleted from PyPI -> 404)
@@ -197,6 +197,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> None:
             [
                 "uv", "pip", "install", "--python", str(python_bin),
                 "--override", str(override_file),
+                "numpy>=1.26.0",
                 "psycopg2-binary>=2.9.10,<3",
                 "pyyaml>=6.0.2,<7",
                 "python-dotenv>=1.1.1,<2",
