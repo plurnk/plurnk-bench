@@ -25,8 +25,8 @@
         "gimpbench": "swebench/campaign.sh --corpus gimpbench"
     },
     "dependencies": {
-        "@modelcontextprotocol/client": "2.5.0",
-        "@modelcontextprotocol/server": "2.5.0",
+        "@modelcontextprotocol/client": "2.6.0",
+        "@modelcontextprotocol/server": "2.6.0",
         "@plurnk/plurnk-contracts": "^13.0.0",
         "@plurnk/plurnk-digest": "^13.0.0",
         "@plurnk/plurnk-models": "^13.0.0",
