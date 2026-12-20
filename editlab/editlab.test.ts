@@ -86,11 +86,22 @@ describe("editlab", () => {
         );
     });
 
-    test("{§editlab} screen and confirm corpora are stratified, self-consistent, and domain-disjoint", () => {
+    test("{§editlab} quick, screen, and confirm corpora are stratified, self-consistent, and domain-disjoint", () => {
+        const quick = generateEditlabCorpus("quick");
         const screen = generateEditlabCorpus("screen");
         const confirm = generateEditlabCorpus("confirm");
+        assert.equal(quick.length, 16);
         assert.equal(screen.length, 60);
         assert.equal(confirm.length, 440);
+
+        const quickEdits = quick.filter((t) => t.kind === "edit");
+        const quickCollaterals = quick.filter((t) => t.kind === "collateral");
+        assert.equal(quickEdits.length, 14);
+        assert.equal(quickCollaterals.length, 2);
+        assert.equal(
+            quickEdits.filter((t) => t.family === "F9-cross-turn-drift" && typeof t.followUpPrompt === "string").length,
+            2,
+        );
 
         const screenEdits = screen.filter((t) => t.kind === "edit");
         const screenCollaterals = screen.filter((t) => t.kind === "collateral");
@@ -114,7 +125,7 @@ describe("editlab", () => {
             assert.equal(confirmPaths.has(p), false, `shared fixture path ${p} violates disjoint split`);
         }
 
-        for (const task of [...screenEdits, ...confirmEdits]) {
+        for (const task of [...quickEdits, ...screenEdits, ...confirmEdits]) {
             const orig = task.files[task.targetPath];
             assert.ok(typeof orig === "string" && orig.length > 0);
             assert.notEqual(orig, task.expectedTargetContent);

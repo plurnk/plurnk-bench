@@ -38,8 +38,8 @@ export const SCREENING_ARMS: readonly EditlabArm[] = Object.freeze([
         id: "A0-main-anchor",
         shortId: "A0",
         factor: "Control (main): anchor-first Turn 0 + current edit.json",
-        turn0Weight: 176,
-        editJsonWeight: 1111,
+        turn0Weight: 184,
+        editJsonWeight: 1113,
     },
     {
         id: "A1-numeric-terse",
