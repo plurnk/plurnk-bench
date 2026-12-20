@@ -18,8 +18,8 @@ lanes="${3:-$(cd "$bench_root/.." && pwd)/bench-lanes}"
 mkdir -p "$lanes"
 lanes="$(cd "$lanes" && pwd)"
 
-relock() {
-    local repo="$1" lane="$2" ref="$3"; shift 3
+checkout_lane() {
+    local repo="$1" lane="$2" ref="$3"
     local sha
     sha="$(git -C "$repo" rev-parse --verify "${ref}^{commit}")"
     if [ -d "$lane/.git" ] || [ -f "$lane/.git" ]; then
@@ -28,13 +28,12 @@ relock() {
     else
         git -C "$repo" worktree add --quiet --detach "$lane" "$sha"
     fi
-    (cd "$lane" && npm ci --no-audit --no-fund "$@" > /dev/null)
     echo "relock: $lane at $(git -C "$lane" rev-parse --short HEAD) ($(git -C "$lane" log -1 --format=%s))" >&2
 }
 
-relock "$bench_root/../plurnk-service" "$lanes/plurnk-service" "$service_ref"
-(cd "$lanes/plurnk-service" && npm run -s build)
-relock "$bench_root/../plurnk" "$lanes/plurnk" "$client_ref" --ignore-scripts
+checkout_lane "$bench_root/../plurnk-service" "$lanes/plurnk-service" "$service_ref"
+(cd "$lanes/plurnk-service" && npm ci --no-audit --no-fund > /dev/null && npm run -s build)
+checkout_lane "$bench_root/../plurnk" "$lanes/plurnk" "$client_ref"
 node "$bench_root/src/candidate-client.ts" "$lanes/plurnk-service" "$lanes/plurnk"
 
 echo "export PLURNK_BENCHLET_SERVICE_ROOT=$lanes/plurnk-service"
