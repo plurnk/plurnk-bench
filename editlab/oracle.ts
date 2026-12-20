@@ -294,7 +294,7 @@ export const buildInterleavedPlan = <TTask extends { readonly id: string }>(
 
 export interface EditlabTrialRecord {
     readonly key: string;
-    readonly stage: "screen" | "confirm";
+    readonly stage: "quick" | "screen" | "confirm";
     readonly taskId: string;
     readonly kind: "edit" | "collateral";
     readonly family: string;
@@ -372,7 +372,7 @@ export interface PairedComparisonRow {
 }
 
 export interface EditlabStageSummary {
-    readonly stage: "screen" | "confirm";
+    readonly stage: "quick" | "screen" | "confirm";
     readonly totalTrials: number;
     readonly arms: readonly ArmMetricsSummary[];
     readonly comparisons: readonly PairedComparisonRow[];
@@ -382,7 +382,7 @@ export interface EditlabStageSummary {
 }
 
 export const summarizeEditlabResults = (
-    stage: "screen" | "confirm",
+    stage: "quick" | "screen" | "confirm",
     arms: readonly EditlabArm[],
     records: readonly EditlabTrialRecord[],
     alpha = 0.05,

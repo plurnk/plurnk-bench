@@ -5,6 +5,12 @@
 ## Usage
 
 ```sh
+# Quick inner-loop check (default: 16 high-signal tasks incl. cross-turn @hash drift x A0, ~3-4 min)
+npm run editlab
+
+# Quick 2-arm A/B comparison (~6-8 min)
+npm run editlab -- --stage quick --arms A0,A1 --jobs 2
+
 # Stage 1 Screen (8 pre-registered arms x 60 tuning tasks = 480 trials)
 npm run editlab -- --stage screen --jobs 2
 

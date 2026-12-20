@@ -18,7 +18,7 @@ import {
     type LineEnding,
 } from "./oracle.ts";
 
-export type EditlabStage = "screen" | "confirm";
+export type EditlabStage = "quick" | "screen" | "confirm";
 
 export type EditTaskFamily =
     | "F1-single-line"
@@ -28,7 +28,8 @@ export type EditTaskFamily =
     | "F5-boundary"
     | "F6-column-span"
     | "F7-pattern-replace"
-    | "F8-multi-edit-same-file";
+    | "F8-multi-edit-same-file"
+    | "F9-cross-turn-drift";
 
 export type EditPhrasing = "P1-by-line-number" | "P2-by-content" | "P3-by-context";
 
@@ -53,6 +54,7 @@ export interface EditTaskSpec {
     readonly charset: "ascii" | "unicode";
     readonly files: Readonly<Record<string, string>>;
     readonly prompt: string;
+    readonly followUpPrompt?: string;
     readonly expectedTargetContent: string;
     readonly untouchedPrefixLines: number;
     readonly untouchedSuffixLines: number;
@@ -739,7 +741,111 @@ const buildCollateralTask = (
     };
 };
 
+const buildCrossTurnDriftTask = (variantIdx: number): EditTaskSpec => {
+    const domain = SCREEN_DOMAINS[variantIdx % SCREEN_DOMAINS.length]!;
+    const eol: LineEnding = variantIdx % 2 === 0 ? "\n" : "\r\n";
+    const charset: "ascii" | "unicode" = variantIdx % 2 === 0 ? "ascii" : "unicode";
+    const salt = `qd${variantIdx + 1}`;
+    const id = `quick-f9-${String(variantIdx + 1).padStart(3, "0")}`;
+    const lineCount = 60;
+    const lines = buildBaseLines(domain, lineCount, charset, salt);
+    const siblingLines = buildBaseLines(domain, 8, charset, `sib_${salt}`);
+
+    const topHookLine = 6;
+    const topAnchor = domain.kvLine(`top_anchor_${salt}`, `hook_${salt}`);
+    lines[topHookLine - 1] = topAnchor;
+
+    const [secA, secB, secC] = [`ingress_${salt}`, `failover_${salt}`, `egress_${salt}`] as const;
+    const repeated = domain.kvLine("mode_flag", `legacy_${salt}`);
+    const secPositions = [14, 38, 52] as const;
+    for (const [idx, secName] of [secA, secB, secC].entries()) {
+        const pos = secPositions[idx]!;
+        lines[pos - 1] = domain.sectionHeader(secName);
+        lines[pos] = repeated;
+    }
+
+    const insertedTop = Array.from({ length: 8 }, (_, k) =>
+        domain.kvLine(`preamble_${k + 1}_${salt}`, `shifted_${k + 1}`),
+    );
+    const targetInitialLine = secPositions[1] + 1;
+    const replacementLine = domain.kvLine(
+        `target_key_${salt}`,
+        charset === "unicode" ? `DRIFT_OK_値_${salt}` : `DRIFT_OK_${salt}`,
+    );
+
+    const original = joinDocument(lines, eol, true);
+    const expected = oracleMultiEdit(original, [
+        { kind: "insert-before", lineNo: topHookLine, lines: insertedTop },
+        { kind: "replace-span", startLine: targetInitialLine, endLine: targetInitialLine, lines: [replacementLine] },
+    ]);
+
+    return {
+        kind: "edit",
+        id,
+        stage: "quick",
+        family: "F9-cross-turn-drift",
+        phrasing: "P3-by-context",
+        domainExt: domain.ext,
+        targetPath: domain.targetPath,
+        siblingPath: domain.siblingPath,
+        lineCount,
+        eol,
+        charset,
+        files: {
+            [domain.targetPath]: original,
+            [domain.siblingPath]: joinDocument(siblingLines, eol, true),
+        },
+        prompt: `Read \`${domain.targetPath}\` in full (lines 1 through ${lineCount}), then insert these exact 8 lines immediately before \`${topAnchor}\` (leave all other lines and files unchanged):\n\`\`\`\n${insertedTop.join("\n")}\n\`\`\``,
+        followUpPrompt: `In \`${domain.targetPath}\`, inside section \`${domain.sectionHeader(secB)}\` only, replace the line \`${repeated}\` with the exact single line:\n\`${replacementLine}\`\nLeave the identical \`mode_flag\` lines in other sections and all other files unchanged.`,
+        expectedTargetContent: expected,
+        untouchedPrefixLines: topHookLine - 1,
+        untouchedSuffixLines: lineCount - targetInitialLine,
+        maxTurns: 8,
+    };
+};
+
+const generateQuickCorpus = (): EditlabTask[] => {
+    const picks: ReadonlyArray<readonly [EditTaskFamily, number]> = [
+        ["F1-single-line", 5], // 2000-line P1 numeric (exercises single-line vs N,-N)
+        ["F1-single-line", 2], // P3 by-context repeated line
+        ["F2-line-span", 1], // CRLF multi-line span expansion (exercises Slicer CRLF preservation)
+        ["F2-line-span", 0], // LF multi-line span replacement
+        ["F3-insert-before", 0], // zero-width insert-before
+        ["F4-insert-after", 1], // CRLF insert-after
+        ["F5-boundary", 0], // prepend / append boundary
+        ["F6-column-span", 1], // Unicode [SC, EC) column span
+        ["F6-column-span", 0], // ASCII [SC, EC) column span
+        ["F7-pattern-replace", 0], // regex word-boundary replace-all with prefix/suffix decoys
+        ["F8-multi-edit-same-file", 0], // 3-op same-file multi-edit LF
+        ["F8-multi-edit-same-file", 1], // 3-op same-file multi-edit CRLF
+    ];
+    const edits: EditTaskSpec[] = picks.map(([fam, variantIdx], idx) => {
+        const base = buildEditTask("screen", fam, variantIdx);
+        return {
+            ...base,
+            id: `quick-${fam.slice(0, 2).toLowerCase()}-${String(idx + 1).padStart(3, "0")}`,
+            stage: "quick",
+        };
+    });
+    const drift0 = buildCrossTurnDriftTask(0);
+    const drift1 = buildCrossTurnDriftTask(1);
+    const c1Base = buildCollateralTask("screen", "C1-read-note-synthesis", 0);
+    const c4Base = buildCollateralTask("screen", "C4-structured-done-schema", 0);
+    const c1: CollateralTaskSpec = { ...c1Base, id: "quick-c1-001", stage: "quick" };
+    const c4: CollateralTaskSpec = { ...c4Base, id: "quick-c4-001", stage: "quick" };
+
+    return [
+        ...edits.slice(0, 6),
+        drift0,
+        c1,
+        ...edits.slice(6),
+        drift1,
+        c4,
+    ];
+};
+
 export const generateEditlabCorpus = (stage: EditlabStage): EditlabTask[] => {
+    if (stage === "quick") return generateQuickCorpus();
     const editsPerFamily = stage === "screen" ? 6 : 50;
     const collateralCounts: Readonly<Record<CollateralFamily, number>> =
         stage === "screen"

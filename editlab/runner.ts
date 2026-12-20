@@ -92,6 +92,7 @@ const runLoopWithParams = async (
     params: Readonly<Record<string, unknown>>,
     secondPrompt: string | undefined,
     timeoutMs: number,
+    rpcBaseId = 2,
 ): Promise<{
     readonly loopId: number;
     readonly modelSessionId: number;
@@ -99,7 +100,7 @@ const runLoopWithParams = async (
     readonly hitMaxTurns: boolean;
 }> => {
     const terminated = subscribeWsEvents<TerminatedEvent>(s, "loop/terminated");
-    const first = await rpcCall(s.ws, 2, "loop.run", params);
+    const first = await rpcCall(s.ws, rpcBaseId, "loop.run", params);
     if (first.error !== undefined) {
         throw new Error(`loop.run failed (${first.error.code}): ${first.error.message}`);
     }
@@ -111,7 +112,7 @@ const runLoopWithParams = async (
         throw new Error("loop.run returned no modelSessionId");
     }
     if (secondPrompt !== undefined) {
-        const second = await rpcCall(s.ws, 3, "loop.run", {
+        const second = await rpcCall(s.ws, rpcBaseId + 1, "loop.run", {
             workspaceId: s.workspaceId,
             sessionId: admitted.modelSessionId,
             loopId: admitted.loopId,
@@ -368,7 +369,32 @@ const runSingleTrial = async ({
                 },
                 task.kind === "collateral" ? task.secondPrompt : undefined,
                 timeoutMs,
+                2,
             );
+            if (
+                task.kind === "edit"
+                && task.followUpPrompt !== undefined
+                && loopResult.finalStatus === 200
+            ) {
+                const followUp = await runLoopWithParams(
+                    s,
+                    {
+                        workspaceId: s.workspaceId,
+                        sessionId: loopResult.modelSessionId,
+                        prompt: task.followUpPrompt,
+                        maxTurns: task.maxTurns,
+                    },
+                    undefined,
+                    timeoutMs,
+                    10,
+                );
+                loopResult = {
+                    loopId: followUp.loopId,
+                    modelSessionId: loopResult.modelSessionId,
+                    finalStatus: followUp.finalStatus,
+                    hitMaxTurns: loopResult.hitMaxTurns || followUp.hitMaxTurns,
+                };
+            }
             notices = getNotices();
 
             const weights = await inspectTeachingWeights(s);
@@ -596,7 +622,7 @@ export const renderEditlabMarkdownReport = ({
     readonly outDir: string;
 }): string => {
     const lines: string[] = [
-        `# Editlab ${summary.stage === "screen" ? "Stage 1 Screen" : "Stage 2 Held-Out Confirm"} Report`,
+        `# Editlab ${summary.stage === "quick" ? "Quick Inner-Loop" : summary.stage === "screen" ? "Stage 1 Screen" : "Stage 2 Held-Out Confirm"} Report`,
         "",
         `- **Stage:** \`${summary.stage}\``,
         `- **Model alias:** \`${model}\``,
@@ -666,9 +692,10 @@ export const renderEditlabMarkdownReport = ({
     return lines.join("\n");
 };
 
-const USAGE = `usage: npm run editlab -- [--stage screen|confirm] [--arms A0,A1,...] [--jobs 2] [--out <dir>] [--limit <tasks>] [--timeout-ms 180000]
-Runs the pre-registered editlab teaching matrix against PLURNK_BENCHLET_SERVICE_ROOT on the configured PLURNK_MODEL route.
-Writes: <benchmarksHome>/jobs/editlab/<stage>-<model>-<stamp>/{provenance.json,plan.json,results.jsonl,summary.json,report.md,sessions/}.
+const USAGE = `usage: npm run editlab -- [--stage quick|screen|confirm] [--arms A0,A1,...] [--jobs 2] [--out <dir>] [--limit <tasks>] [--timeout-ms 180000]
+Runs the editlab teaching matrix against PLURNK_BENCHLET_SERVICE_ROOT on the configured PLURNK_MODEL route.
+Defaults to --stage quick --arms A0 (16 high-signal tasks including cross-turn @hash drift, ~3-4 min on 1 arm).
+Writes: <benchmarksHome>/jobs/editlab/<stage>-<model>-<stamp>/{provenance.json,plan.json,results.jsonl,summary.json,report.md,tier-sessions/}.
 `;
 
 if (import.meta.main) {
@@ -690,12 +717,12 @@ if (import.meta.main) {
         process.exit(0);
     }
 
-    const stageArg = values.stage ?? "screen";
-    if (stageArg !== "screen" && stageArg !== "confirm") {
-        throw new Error(`--stage must be 'screen' or 'confirm' (got ${JSON.stringify(stageArg)})`);
+    const stageArg = values.stage ?? "quick";
+    if (stageArg !== "quick" && stageArg !== "screen" && stageArg !== "confirm") {
+        throw new Error(`--stage must be 'quick', 'screen', or 'confirm' (got ${JSON.stringify(stageArg)})`);
     }
     const stage: EditlabStage = stageArg;
-    const arms = resolveArms(values.arms);
+    const arms = resolveArms(values.arms ?? (stage === "quick" ? "A0" : undefined));
     const jobs = values.jobs === undefined ? 2 : Number(values.jobs);
     if (!Number.isSafeInteger(jobs) || jobs < 1) {
         throw new Error(`--jobs must be a positive integer (got ${JSON.stringify(values.jobs)})`);
