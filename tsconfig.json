@@ -29,6 +29,6 @@
             "ws": ["../plurnk-service/node_modules/@types/ws/index.d.ts"]
         }
     },
-    "include": ["src/**/*.ts", "deepswe/**/*.ts", "swebench/**/*.ts", "tiers/**/*.ts", "appworld/**/*.ts"],
+    "include": ["src/**/*.ts", "deepswe/**/*.ts", "swebench/**/*.ts", "tiers/**/*.ts", "appworld/**/*.ts", "editlab/**/*.ts"],
     "exclude": ["node_modules"]
 }
