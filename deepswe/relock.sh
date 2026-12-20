@@ -24,7 +24,7 @@ checkout_lane() {
     sha="$(git -C "$repo" rev-parse --verify "${ref}^{commit}")"
     if [ -d "$lane/.git" ] || [ -f "$lane/.git" ]; then
         git -C "$lane" checkout --quiet --detach "$sha"
-        git -C "$lane" clean -fdX -e '!node_modules' > /dev/null
+        git -C "$lane" clean -fdX -e 'node_modules/' > /dev/null
     else
         git -C "$repo" worktree add --quiet --detach "$lane" "$sha"
     fi
@@ -34,6 +34,7 @@ checkout_lane() {
 checkout_lane "$bench_root/../plurnk-service" "$lanes/plurnk-service" "$service_ref"
 (cd "$lanes/plurnk-service" && npm ci --no-audit --no-fund > /dev/null && npm run -s build)
 checkout_lane "$bench_root/../plurnk" "$lanes/plurnk" "$client_ref"
+rm -rf "$lanes/plurnk/node_modules"
 node "$bench_root/src/candidate-client.ts" "$lanes/plurnk-service" "$lanes/plurnk"
 
 echo "export PLURNK_BENCHLET_SERVICE_ROOT=$lanes/plurnk-service"
