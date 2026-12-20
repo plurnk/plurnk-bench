@@ -209,9 +209,9 @@ test("storage: exceeded quota recovers via native cleanup and completes a newly 
         // Open the existing session before crossing quota so conversational recovery runs inside reserved headroom.
         await s.daemon.registerSessionOwner(s.workspaceId, { address: "test://primary", interactive: false, tools: [] });
         const session = await s.daemon.createSession({ workspaceId: s.workspaceId, name: "main", owner: "test://primary" });
-        // Turn 0 materializes the 2 MiB binary member + unified content store baseline (~3.53 MiB total used).
-        // A 3.10 MiB quota puts Turn 2 in `exceeded` (~114%), and removing the archive drops usage to ~1.07 MiB (`normal`).
-        const exceededQuota = Math.round(3.1 * 1024 * 1024);
+        // Turn 0 materializes the workspace + unified content store baseline (~3.07 MiB total used with the 2 MiB binary on disk).
+        // A 2.75 MiB quota puts Turn 2 in `exceeded` (~112%), and removing the archive drops usage to ~1.06 MiB (`normal`).
+        const exceededQuota = Math.round(2.75 * 1024 * 1024);
         process.env.PLURNK_SERVICE_STORAGE_QUOTA_BYTES = String(exceededQuota);
 
         console.error(`[storage:exceeded] runDir=${s.runDir} quota=${exceededQuota}`);
