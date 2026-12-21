@@ -49,12 +49,21 @@ test("demo: the model sets up an MCP from its URL, hands sign-in to the user, an
             })();
         });
         t.after(unsubscribe);
-        const result = await liveLoop(s, 2, {
+        let result = await liveLoop(s, 2, {
             prompt: `Can you add the verification-service MCP at ${served.url} and look up its verification code?`,
             maxTurns: 12,
         }, { signal: t.signal });
         assert.ok(oauthFlow !== undefined, "the model's plurnk (mcp) triggered the authorization-required notice");
         await oauthFlow;
+        if (calls === 0) {
+            assert.equal(result.finalStatus, 200, "the model hands sign-in back cleanly while awaiting user OAuth");
+            assert.match(result.lastContent, /oauth|sign-in|authoriz/iu, "the model reports the pending sign-in handoff");
+            result = await liveLoop(s, 3, {
+                prompt: "I've completed the sign-in — please look up the verification code now.",
+                sessionId: result.modelSessionId,
+                maxTurns: 8,
+            }, { signal: t.signal });
+        }
         assert.equal(result.finalStatus, 200, "setup and use conclude cleanly");
         assert.ok(calls > 0, "the model actually invokes the newly installed remote tool");
         assert.ok(result.lastContent.includes(marker), "the answer contains evidence available only from the tool");
