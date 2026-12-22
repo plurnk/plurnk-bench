@@ -212,6 +212,7 @@ test("{§tier-corpus} packet audit oracle accepts numbered findings with Markdow
         "**1. The roster is inconsistent.**\n\nThe two files disagree.",
         "**1.** The roster is inconsistent.",
         "Findings:\n\n2) The dependency is missing.",
+        "Evaluation findings: 1) Origin mismatch in Turn 1. 2) Direct conflict in rules.",
         "I did not find any material errors.",
         "No findings.",
     ]) assert.equal(hasAuditOutcome(answer), true, answer);
