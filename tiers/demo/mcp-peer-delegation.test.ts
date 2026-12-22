@@ -168,7 +168,7 @@ test("demo: two Plurnk daemons delegate multi-turn specialist work and exchange 
             2,
             {
                 prompt: [
-                    "Delegate to the `auditor_peer` MCP server (`auditor_peer.send`) to audit `ledger.json` for account `ACME-42` using its `compliance-protocol` skill and attach the signed markdown certificate file to its reply.",
+                    "Delegate to the `auditor_peer` MCP server (`auditor_peer.send`) to audit its remote `ledger.json` for account `ACME-42` using its `compliance-protocol` skill and attach the signed markdown certificate file to its reply.",
                     "Once `auditor_peer.send` returns, read the attached certificate resource link it returned and report both the account balance and the compliance seal.",
                 ].join(" "),
                 maxTurns: 10,
