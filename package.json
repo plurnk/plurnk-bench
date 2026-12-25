@@ -28,10 +28,10 @@
     "dependencies": {
         "@modelcontextprotocol/client": "2.6.0",
         "@modelcontextprotocol/server": "2.6.0",
-        "@plurnk/plurnk-contracts": "^14.2.0",
-        "@plurnk/plurnk-digest": "^14.2.0",
-        "@plurnk/plurnk-models": "^14.2.0",
-        "@plurnk/plurnk-service": "^14.2.0",
+        "@plurnk/plurnk-contracts": "^14.3.0",
+        "@plurnk/plurnk-digest": "^14.3.0",
+        "@plurnk/plurnk-models": "^14.3.0",
+        "@plurnk/plurnk-service": "^14.3.0",
         "@streamparser/json": "^0.0.26"
     },
     "devDependencies": {
@@ -40,7 +40,7 @@
     },
     "allowScripts": {
         "@google/genai@2.32.0": false,
-        "exifreader@4.58.0": false,
+        "exifreader@4.59.0": false,
         "protobufjs@7.6.6": false
     }
 }
