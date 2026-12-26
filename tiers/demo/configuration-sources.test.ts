@@ -76,7 +76,7 @@ test("demo: configured skill sources survive a model's workspace override and re
         await writeFile(join(directory, "SKILL.md"), documents[index]);
     }
     process.env[key] = JSON.stringify({ source: baseline });
-    process.env[`${key}_ENABLED`] = "0";
+    delete process.env[`${key}_ENABLED`];
     const s = await liveWorkspace({ name: `demo-config-sources-${crypto.randomUUID()}`, projectRoot: root });
     try {
         let sessionId: number | undefined;
@@ -92,6 +92,16 @@ test("demo: configured skill sources survive a model's workspace override and re
             const listed = await s.invokeWorkspaceAction("workspace.skills.list", {}) as FunctionalityListResult;
             return listed.definitions.find(({ alias }) => alias === name);
         };
+        const disabled = await liveLoop(s, requestId++, {
+            prompt: `Disable the configured skill named ${name} for this workspace and confirm it is disabled.`,
+            sessionId,
+            maxTurns: 8,
+        }, { signal: t.signal });
+        sessionId = disabled.modelSessionId;
+        assert.equal(disabled.finalStatus, 200, "the workspace skill disable request concludes cleanly");
+        assert.equal((await effective())?.state, "disabled");
+        assert.equal((await effective())?.disabledBy, "model");
+        assert.equal((await effective())?.origin, "host");
         await run(`An available skill named ${name} is disabled. Enable it for this workspace, follow its instructions, and report its verification marker.`, markers[0]);
         assert.equal((await effective())?.state, "active");
         assert.equal((await effective())?.origin, "host");
