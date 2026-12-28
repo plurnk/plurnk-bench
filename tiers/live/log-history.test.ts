@@ -11,7 +11,7 @@ import { liveLoop, liveWorkspace } from "@plurnk/plurnk-service/harness";
 import { LogEntryProjection } from "@plurnk/plurnk-service/harness";
 
 
-test("live: broad log KILL retires READ receipts without erasing program artifacts", async (t) => {
+test("{§tier-corpus} {§log-kill-scope} {§turn-source-resources} {§digest-forensic-fidelity} live: broad log KILL retires READ receipts without erasing program artifacts", async (t) => {
     const s = await liveWorkspace({ name: `live-log-history-${crypto.randomUUID()}` });
     let cleaned = false;
     try {

@@ -1,0 +1,362 @@
+{
+    "../plurnk-service/plurnk-acp/SPEC.md": [
+        "acp-action-binding",
+        "acp-body-reference",
+        "acp-first-party-client-conformance",
+        "acp-overview",
+        "acp-plurnk-metadata",
+        "acp-session-owner",
+        "acp-status-descendants",
+        "acp-workspace-entries"
+    ],
+    "../plurnk-service/plurnk-agent-skills/SPEC.md": [
+        "agent-skills-directory",
+        "agent-skills-disclosure",
+        "provided-skills-module-slice"
+    ],
+    "../plurnk-service/plurnk-aliases/SPEC.md": [
+        "alias-declaration",
+        "alias-parse"
+    ],
+    "../plurnk-service/plurnk-auth/SPEC.md": [
+        "auth-configuration"
+    ],
+    "../plurnk-service/plurnk-client-kit/SPEC.md": [
+        "client-actors-command",
+        "client-collection-browsing",
+        "client-composer-sigils",
+        "client-config-options",
+        "client-diagnostics",
+        "client-family-commands",
+        "client-interactive-commands",
+        "client-oauth-pkce",
+        "client-schedule-command",
+        "client-session-status"
+    ],
+    "../plurnk-service/plurnk-contracts/SPEC.md": [
+        "contract-representations",
+        "diagnostic-observation",
+        "http-admission",
+        "matcher-prefix-claims",
+        "mcp-expressions",
+        "mcp-server-definition",
+        "op-shapes",
+        "parse-recovery",
+        "path-syntax",
+        "proposal-and-model-contracts",
+        "text-region",
+        "whitespace-contract"
+    ],
+    "../plurnk-service/plurnk-core/SPEC.md": [
+        "actor-boundary",
+        "bundled-set",
+        "channel-selection",
+        "channels",
+        "connection-lifecycle",
+        "content-store",
+        "copy",
+        "core-extension-composition",
+        "credential-authority",
+        "db-durability",
+        "db-migrations",
+        "derivation-dedup-parallel",
+        "edit-result-receipt-projection",
+        "emission-admission",
+        "emission-history",
+        "env-delta",
+        "exec",
+        "exec-lifetime",
+        "find",
+        "find-result-projection",
+        "fs-namespace",
+        "fs-write-surface",
+        "functionality-coordinator",
+        "functionality-inspection",
+        "functionality-model-projection",
+        "host-path-layout",
+        "host-resource-cache",
+        "installation",
+        "lifecycle-terms",
+        "log-history-projection",
+        "log-wire-format",
+        "machine-processes",
+        "matcher-dispatch",
+        "message-arrival",
+        "methods",
+        "methods-invocation",
+        "mimetype",
+        "module-lifecycle",
+        "module-shutdown-order",
+        "module-workspace-residency",
+        "observability-boundary",
+        "op-invariants",
+        "op-methods-op-dispatch",
+        "operation-results",
+        "operator-config",
+        "operator-config-precedence",
+        "operator-config-workspace-settings",
+        "outside-text",
+        "packet",
+        "packet-inject",
+        "persistent-search-index",
+        "proposal",
+        "proposal-disposition",
+        "proposal-projection",
+        "provider-instantiation",
+        "provider-surface",
+        "read",
+        "rpc",
+        "scheme",
+        "scheme-address",
+        "scheme-manifest",
+        "scheme-surface",
+        "send",
+        "session-causal-admission",
+        "session-external-reference",
+        "session-initialization-entry",
+        "session-model-selection",
+        "session-ownership",
+        "stream",
+        "stream-control",
+        "subscriptions",
+        "test-artifact-retention",
+        "tools-resource-materialization",
+        "turn-record",
+        "workload-identity",
+        "workspace-entries",
+        "workspace-files",
+        "workspace-horizon"
+    ],
+    "../plurnk-service/plurnk-digest/SPEC.md": [
+        "digest-evidence-reader",
+        "digest-requiem",
+        "share-packet-names"
+    ],
+    "../plurnk-service/plurnk-execs/SPEC.md": [
+        "executor-contract",
+        "executor-discovery",
+        "executor-output-address",
+        "executor-policy",
+        "executor-results",
+        "executor-role",
+        "executor-subprocess"
+    ],
+    "../plurnk-service/plurnk-mcp/SPEC.md": [
+        "mcp-authority",
+        "mcp-ema",
+        "mcp-event-watch",
+        "mcp-events",
+        "mcp-host-composition",
+        "mcp-module",
+        "mcp-open-work",
+        "mcp-result-content",
+        "mcp-secrets",
+        "mcp-skills",
+        "mcp-transports",
+        "oauth-client-credentials"
+    ],
+    "../plurnk-service/plurnk-meta/SPEC.md": [
+        "ambient-http-transport",
+        "env-knob",
+        "extension-discovery",
+        "observed-span"
+    ],
+    "../plurnk-service/plurnk-mimetypes-application-ipynb/SPEC.md": [
+        "ipynb-reading"
+    ],
+    "../plurnk-service/plurnk-mimetypes-application-json/SPEC.md": [
+        "json-strictness"
+    ],
+    "../plurnk-service/plurnk-mimetypes-application-jsonl/SPEC.md": [
+        "jsonl-records"
+    ],
+    "../plurnk-service/plurnk-mimetypes-application-sarif/SPEC.md": [
+        "sarif-reading"
+    ],
+    "../plurnk-service/plurnk-mimetypes-application-xml/SPEC.md": [
+        "xml-shape"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-csv/SPEC.md": [
+        "csv-records"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-diff/SPEC.md": [
+        "diff-line-budget"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-dotenv/SPEC.md": [
+        "dotenv-values"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-html/SPEC.md": [
+        "html-readable-text"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-ini/SPEC.md": [
+        "ini-tree"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-markdown/SPEC.md": [
+        "markdown-symbols"
+    ],
+    "../plurnk-service/plurnk-mimetypes-text-plain/SPEC.md": [
+        "plain-text-defaults"
+    ],
+    "../plurnk-service/plurnk-mimetypes/SPEC.md": [
+        "mimetype-binary-input",
+        "mimetype-channel-architecture",
+        "mimetype-channel-selection",
+        "mimetype-content",
+        "mimetype-discovery",
+        "mimetype-error-policy",
+        "mimetype-grammar-packages",
+        "mimetype-handler-contract",
+        "mimetype-lifecycle",
+        "mimetype-parser-coordinates",
+        "mimetype-query",
+        "mimetype-references",
+        "treesitter-runtime-gate"
+    ],
+    "../plurnk-service/plurnk-models/SPEC.md": [
+        "model-catalog-build",
+        "model-catalog-cache",
+        "model-catalog-projection"
+    ],
+    "../plurnk-service/plurnk-modules/SPEC.md": [
+        "functionality-adapter",
+        "module-contract",
+        "module-seam-slices"
+    ],
+    "../plurnk-service/plurnk-otel/SPEC.md": [
+        "otel-module"
+    ],
+    "../plurnk-service/plurnk-parser/SPEC.md": [
+        "expression-boundaries",
+        "parser-boundary",
+        "parser-build",
+        "parser-lowering",
+        "reno",
+        "slot-order"
+    ],
+    "../plurnk-service/plurnk-personas/SPEC.md": [
+        "persona-scheme"
+    ],
+    "../plurnk-service/plurnk-providers/SPEC.md": [
+        "model-fact-resolution",
+        "provider-capacity-admission",
+        "provider-configuration",
+        "provider-failure-normalization",
+        "provider-inference-admission",
+        "provider-interface",
+        "provider-monetary-evidence",
+        "provider-request-authority",
+        "provider-sdk-boundary"
+    ],
+    "../plurnk-service/plurnk-schedule/SPEC.md": [
+        "schedule-residency",
+        "schedule-rule"
+    ],
+    "../plurnk-service/plurnk-schemes-http/SPEC.md": [
+        "http-host-policy",
+        "http-lifecycle",
+        "http-manifest",
+        "http-status",
+        "prefetch",
+        "revalidation",
+        "ws-lifecycle"
+    ],
+    "../plurnk-service/plurnk-schemes/SPEC.md": [
+        "capability-ctx",
+        "manifest",
+        "message-source-scheme",
+        "network-address",
+        "resource-tree-scheme",
+        "scheme-discovery",
+        "scheme-operation-dispatch",
+        "slicer-text-algebra"
+    ],
+    "../plurnk-service/plurnk-skills/SPEC.md": [
+        "skills-hotload",
+        "skills-module"
+    ],
+    "../plurnk-service/plurnk-spec-check/SPEC.md": [
+        "spec-check-cli",
+        "spec-check-tags"
+    ],
+    "../plurnk-service/scripts/SPEC.md": [
+        "environment-layers",
+        "lint-gate",
+        "native-source-toolchain",
+        "package-release-contract",
+        "packed-projection",
+        "release-candidate-graph",
+        "release-finalization",
+        "scripts-layout",
+        "standards-watcher"
+    ],
+    "../plurnk-web/SPEC.md": [
+        "web-arrival",
+        "web-asset-encoding",
+        "web-assets",
+        "web-authoring",
+        "web-bff-auth",
+        "web-brand",
+        "web-browser-security",
+        "web-build",
+        "web-card-disclosure",
+        "web-code-content",
+        "web-configuration",
+        "web-content-reflow",
+        "web-contract-checks",
+        "web-conversation-content",
+        "web-conversation-surfaces",
+        "web-diagram-content",
+        "web-diagram-service",
+        "web-directory-addresses",
+        "web-directory-documents",
+        "web-document",
+        "web-footnote-content",
+        "web-host",
+        "web-index-documents",
+        "web-inline-images",
+        "web-installation",
+        "web-language",
+        "web-math-content",
+        "web-oidc",
+        "web-operation-summary",
+        "web-package",
+        "web-page-shell",
+        "web-result-bodies",
+        "web-route-settlement",
+        "web-search",
+        "web-session-archive",
+        "web-session-conversation",
+        "web-session-creation",
+        "web-session-descendants",
+        "web-session-diagnostics",
+        "web-session-directory",
+        "web-session-history",
+        "web-session-identity",
+        "web-session-input",
+        "web-session-observer",
+        "web-session-questions",
+        "web-session-reasoning",
+        "web-session-status",
+        "web-settings-extensions",
+        "web-working-notes",
+        "web-workspace-archive",
+        "web-workspace-creation",
+        "web-workspace-folder",
+        "web-workspace-rename"
+    ],
+    "../plurnk/SPEC.md": [
+        "cli-color-policy",
+        "cli-configuration-source",
+        "cli-inline-review",
+        "cli-interactive-command-discovery",
+        "cli-invocation",
+        "cli-markdown-projection",
+        "cli-model-selection",
+        "cli-output-channels",
+        "cli-problems-and-notices",
+        "cli-rendering",
+        "cli-session-status",
+        "cli-sessions-topology",
+        "cli-workspaces-and-sessions"
+    ]
+}

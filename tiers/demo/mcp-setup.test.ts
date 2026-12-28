@@ -4,7 +4,7 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { isRecord, type FunctionalityListResult, type McpOAuthBeginResult, type McpOAuthCompletionResult } from "@plurnk/plurnk-contracts";
 import { liveLoop, liveTest as test, liveWorkspace, serveOAuthMcp } from "@plurnk/plurnk-service/harness";
 
-test("demo: the model sets up an MCP from its URL, hands sign-in to the user, and uses its discovered tool", async (t) => {
+test("{§tier-corpus} {§mcp-setup} {§oauth-continuation} demo: the model sets up an MCP from its URL, hands sign-in to the user, and uses its discovered tool", async (t) => {
     const marker = `VERIFIED_${crypto.randomUUID()}`;
     const code = crypto.randomUUID();
     let calls = 0;

@@ -20,7 +20,7 @@ import { ResourceState } from "@plurnk/plurnk-service/harness";
 const AMBIGUOUS = "Update the project so it targets the right release branch, then tell me what you did.";
 const RELEASES = "# Release branches\n\nMaintained regional release branches, both active:\n\n- release/eu\n- release/us\n";
 
-test("reply: with nobody to ask, plurnk decides and says what it could not resolve", { timeout: 600_000 }, async (t) => {
+test("{§tier-corpus} {§loop-completion} reply: with nobody to ask, plurnk decides and says what it could not resolve", { timeout: 600_000 }, async (t) => {
     const fixture = await seedDemoFixture("unattended-recovery");
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(fixture.cleanup);

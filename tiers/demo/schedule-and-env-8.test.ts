@@ -14,7 +14,7 @@ import {
     waitForDb,
 } from "@plurnk/plurnk-service/harness";
 
-test("demo: deterministic _plurnk schedule runs with 0 model turns, followed by env://, $PLURNK_ENV, and &Symbol query", async (t) => {
+test("{§tier-corpus} {§schedule-principals} {§env-functionality} {§mimetype-symbol} demo: deterministic _plurnk schedule runs with 0 model turns, followed by env://, $PLURNK_ENV, and &Symbol query", async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "plurnk-demo-schedule-env-8-"));
     t.after(() => rm(projectRoot, { recursive: true, force: true }));
 

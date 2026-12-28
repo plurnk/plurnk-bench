@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { liveTest as test } from "@plurnk/plurnk-service/harness";
 import { liveWorkspace, liveLoop } from "@plurnk/plurnk-service/harness";
 
-test("demo: the model schedules and receives a one-time reminder", async (t) => {
+test("{§tier-corpus} {§schedule-delivery} demo: the model schedules and receives a one-time reminder", async (t) => {
     const workspace = await liveWorkspace({ name: "demo-schedule" });
     try {
         const loop = await liveLoop(workspace, 2, {

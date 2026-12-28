@@ -9,7 +9,7 @@ import { liveLoop, liveWorkspace } from "@plurnk/plurnk-service/harness";
 import { stdioEntry } from "@plurnk/plurnk-service/harness";
 import { initializeDemoRepository } from "@plurnk/plurnk-service/harness";
 
-test("demo: the model repairs a broken MCP file and uses its restored tool", async (t) => {
+test("{§tier-corpus} {§configuration-repair-path} {§mcp-configuration} demo: the model repairs a broken MCP file and uses its restored tool", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "plurnk-demo-config-repair-"));
     const config = join(root, ".agents", "mcp.json");
     const definition = { mcpServers: { echo: stdioEntry("echo-server.mjs") } };
@@ -55,7 +55,7 @@ test("demo: the model repairs a broken MCP file and uses its restored tool", asy
     } finally { await s.cleanup(); }
 });
 
-test("demo: configured skill sources survive a model's workspace override and removal", async (t) => {
+test("{§tier-corpus} {§functionality-replacement} {§skills-sources} demo: configured skill sources survive a model's workspace override and removal", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "plurnk-demo-config-sources-"));
     const name = "source-review";
     const key = "PLURNK_SKILLS_source_review";

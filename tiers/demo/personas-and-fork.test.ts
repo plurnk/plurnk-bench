@@ -12,7 +12,7 @@ import {
     ResourceState,
 } from "@plurnk/plurnk-service/harness";
 
-test("demo: discovered PERSONA.md governs a delegated child session and survives a forked branch session", async (t) => {
+test("{§tier-corpus} {§persona-discovery} {§child-orientation} demo: discovered PERSONA.md governs a delegated child session and survives a forked branch session", async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "plurnk-demo-personas-fork-"));
     t.after(() => rm(projectRoot, { recursive: true, force: true }));
 

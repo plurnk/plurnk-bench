@@ -14,7 +14,7 @@ import { ResourceState } from "@plurnk/plurnk-service/harness";
 
 interface LogRow { op: string | null; origin: string; status_rx: number; rx: string; tx: string; attrs: string }
 
-test("delegation: ping/pong with one named session — spawn, answer, message by name, answer again", { timeout: 600_000 }, async (t) => {
+test("{§tier-corpus} {§session-scheme} {§message-completion} delegation: ping/pong with one named session — spawn, answer, message by name, answer again", { timeout: 600_000 }, async (t) => {
     const fixture = await seedDemoFixture("ping-pong");
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(fixture.cleanup);

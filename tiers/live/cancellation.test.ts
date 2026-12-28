@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { liveLoop, liveTest as test, liveWorkspace, waitForDb } from "@plurnk/plurnk-service/harness";
 
-test("live: cancellation settles an active model request", async (t) => {
+test("{§tier-corpus} {§session-loop-lifecycle} {§provider-request-accounting} live: cancellation settles an active model request", async (t) => {
     const s = await liveWorkspace({ name: "live-cancellation-accounting" });
     const cancellation = new AbortController();
     const reason = new Error("live cancellation during open provider request");

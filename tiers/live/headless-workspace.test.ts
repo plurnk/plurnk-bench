@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { liveLoop, liveTest as test, liveWorkspace, readBody, ResourceState, seedEntry } from "@plurnk/plurnk-service/harness";
 
-test("live: headless workspace operates with projectRoot=null over workspace:/// and shell without file:// members", async (t) => {
+test("{§tier-corpus} {§methods-workspace-create} {§membership} {§execs-common-subprocess} live: headless workspace operates with projectRoot=null over workspace:/// and shell without file:// members", async (t) => {
     const s = await liveWorkspace({ name: `live-headless-${crypto.randomUUID()}`, projectRoot: null });
     try {
         const listed = await s.daemon.listWorkspaces();

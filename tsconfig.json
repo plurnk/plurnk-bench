@@ -15,9 +15,14 @@
         "types": ["node"],
         "lib": ["ESNext"],
         "paths": {
+            "@plurnk/plurnk-service/launch": ["../plurnk-service/plurnk-core/src/launch/Launch.ts"],
+            "@plurnk/plurnk-service/evidence": ["../plurnk-service/plurnk-core/src/evidence/EvidenceReader.ts"],
             "@plurnk/plurnk-service/harness": ["../plurnk-service/plurnk-core/test/harness.ts"],
             "@possumtech/sqlrite": ["../plurnk-service/plurnk-core/test/SqlRite.test.d.ts"],
             "@plurnk/plurnk-contracts": ["../plurnk-service/plurnk-contracts/src/index.ts"],
+            "@plurnk/plurnk-contracts/port": ["../plurnk-service/plurnk-contracts/src/ApplicationPort.ts"],
+            "@plurnk/plurnk-acp/client": ["../plurnk-service/plurnk-acp/src/client.ts"],
+            "@plurnk/plurnk-client-kit": ["../plurnk-service/plurnk-client-kit/src/index.ts"],
             "@plurnk/plurnk-providers": ["../plurnk-service/plurnk-providers/src/index.ts"],
             "@plurnk/plurnk-digest": ["../plurnk-service/plurnk-digest/src/index.ts"],
             "@plurnk/plurnk-parser": ["../plurnk-service/plurnk-parser/src/index.ts"],
@@ -25,8 +30,7 @@
             "@agentclientprotocol/sdk/experimental/v2/unstable": ["../plurnk-service/node_modules/@agentclientprotocol/sdk/dist/v2/unstable/acp.d.ts"],
             "@agentclientprotocol/sdk/experimental/http-client": ["../plurnk-service/node_modules/@agentclientprotocol/sdk/dist/transports/http-stream.d.ts"],
             "@agentclientprotocol/sdk/experimental/ws-client": ["../plurnk-service/node_modules/@agentclientprotocol/sdk/dist/transports/ws-stream.d.ts"],
-            "@modelcontextprotocol/server": ["../plurnk-service/node_modules/@modelcontextprotocol/server/dist/index.d.mts"],
-            "ws": ["../plurnk-service/node_modules/@types/ws/index.d.ts"]
+            "@modelcontextprotocol/server": ["../plurnk-service/node_modules/@modelcontextprotocol/server/dist/index.d.mts"]
         }
     },
     "include": ["src/**/*.ts", "deepswe/**/*.ts", "swebench/**/*.ts", "tiers/**/*.ts", "appworld/**/*.ts", "editlab/**/*.ts"],

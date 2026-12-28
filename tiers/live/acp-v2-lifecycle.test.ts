@@ -3,10 +3,7 @@
 // `createHttpStream` + `createWebSocketStream`, `session/request_permission` host-effect gate,
 // and `session/resume` history replay without extra model inference.
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,7 +15,6 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { createHttpStream } from "@agentclientprotocol/sdk/experimental/http-client";
 import { createWebSocketStream, type WebSocketConstructor } from "@agentclientprotocol/sdk/experimental/ws-client";
-import { WebSocket } from "ws";
 import {
     bindListener,
     Daemon,
@@ -30,64 +26,9 @@ import {
     serverProposals,
     waitFor,
 } from "@plurnk/plurnk-service/harness";
+import { NativeWebSocket, startLocalOidcServer } from "../driver.ts";
 
-const WsConstructor = WebSocket as unknown as WebSocketConstructor;
-
-const base64url = (input: string | Buffer): string =>
-    Buffer.from(input).toString("base64url");
-
-const startMockOidcProvider = async () => {
-    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const publicJwk = {
-        ...publicKey.export({ format: "jwk" }),
-        kid: "tier-es256-1",
-        alg: "ES256",
-        use: "sig",
-    };
-    let origin = "";
-    const prefix = "/realms/plurnk";
-    const server = createServer((req, res) => {
-        const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-        const issuer = `${origin}${prefix}`;
-        const jwksUri = `${issuer}/jwks.json`;
-        if (pathname === `${prefix}/.well-known/openid-configuration`) {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ issuer, jwks_uri: jwksUri }));
-            return;
-        }
-        if (pathname === `${prefix}/jwks.json`) {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ keys: [publicJwk] }));
-            return;
-        }
-        res.writeHead(404).end();
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as AddressInfo;
-    origin = `http://127.0.0.1:${port}`;
-    const issuer = `${origin}${prefix}`;
-    const signJwt = (claims: Record<string, unknown>): string => {
-        const nowSec = Math.floor(Date.now() / 1000);
-        const header = base64url(JSON.stringify({ alg: "ES256", kid: "tier-es256-1", typ: "JWT" }));
-        const payload = base64url(JSON.stringify({
-            iss: issuer,
-            iat: nowSec,
-            exp: nowSec + 300,
-            ...claims,
-        }));
-        const signingInput = `${header}.${payload}`;
-        const signature = cryptoSign("sha256", Buffer.from(signingInput), {
-            key: privateKey,
-            dsaEncoding: "ieee-p1363",
-        });
-        return `${signingInput}.${base64url(signature)}`;
-    };
-    return {
-        issuer,
-        signJwt,
-        close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-    };
-};
+const WsConstructor = NativeWebSocket as unknown as WebSocketConstructor;
 
 const makeClientApp = () =>
     createRawAcpClient().onConnect((conn) => {
@@ -103,8 +44,8 @@ const makeClientApp = () =>
         });
     });
 
-test("live: ACPv2 external OIDC resource-server auth, HTTP/WS streams, session/request_permission, and session/resume replay", async (t) => {
-    const idp = await startMockOidcProvider();
+test("{§tier-corpus} {§auth-oauth} {§acp-http-authorization} {§acp-proposal-resolve} {§acp-history-window} live: ACPv2 external OIDC resource-server auth, HTTP/WS streams, session/request_permission, and session/resume replay", async (t) => {
+    const idp = await startLocalOidcServer();
     t.after(() => idp.close());
 
     const savedEnv = {

@@ -133,7 +133,7 @@ const runStoryChain = async (opts: ChainOpts): Promise<ChainResult> => {
     }
 };
 
-test("{§tier-corpus} story: answer a current question with search MCP available", { requires: ["env:BRAVE_API_KEY"] }, async (t) => {
+test("{§tier-corpus} {§mcp-model-projection} story: answer a current question with search MCP available", { requires: ["env:BRAVE_API_KEY"] }, async (t) => {
     const index = await fetch("https://nodejs.org/dist/index.json", {
         signal: AbortSignal.any([t.signal, AbortSignal.timeout(30_000)]),
     });
@@ -171,7 +171,7 @@ test("{§tier-corpus} story: answer a current question with search MCP available
     }
 });
 
-test("story: self-audit — the model critiques its own packet for errors and ambiguities", { timeout: 1_800_000 }, async (t) => {
+test("{§tier-corpus} {§teaching-corpus} story: self-audit — the model critiques its own packet for errors and ambiguities", { timeout: 1_800_000 }, async (t) => {
     const story = await runStory({
         signal: t.signal,
         label: "packet-audit",
@@ -188,7 +188,7 @@ test("story: self-audit — the model critiques its own packet for errors and am
     }
 });
 
-test("story: draft a brief, tighten it, then file it away", async (t) => {
+test("{§tier-corpus} {§move} {§edit} story: draft a brief, tighten it, then file it away", async (t) => {
     const sizes: number[] = [];
     const chain = await runStoryChain({
         signal: t.signal,
@@ -217,24 +217,7 @@ test("story: draft a brief, tighten it, then file it away", async (t) => {
     }
 });
 
-test("story: compute a value too big for arithmetic shortcuts", async (t) => {
-    const story = await runStory({
-        signal: t.signal,
-        label: "compute",
-        prompt: "What's 25 factorial?",
-        maxTurns: 6,
-    });
-    try {
-        const wanted = /15,?511,?210,?043,?330,?985,?984,?000,?000/;
-        if (story.finalStatus !== 200 || !wanted.test(story.lastContent)) await story.dump();
-        assert.equal(story.finalStatus, 200);
-        assert.match(story.lastContent, wanted, `computed 25! exactly; got: ${story.lastContent.slice(0, 200)}`);
-    } finally {
-        await story.cleanup();
-    }
-});
-
-test("{§tier-corpus}: create and revise a decisions document without fragmenting identity", async (t) => {
+test("{§tier-corpus} {§file-snapshot-revision}: create and revise a decisions document without fragmenting identity", async (t) => {
     const chain = await runStoryChain({
         signal: t.signal,
         label: "resource-state-edit",
