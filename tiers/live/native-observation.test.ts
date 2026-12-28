@@ -29,7 +29,7 @@ const packets = async (s: LiveWorkspace, turnIds: readonly number[]) => {
 const accountOf = (noun: string) =>
     `Reply with exactly one line and nothing else, in this form: \`distinct_${noun}s=<n> new_${noun}_this_message=<yes|no>\` — n is how many distinct ${noun}s you have seen so far, and the second field says whether a new ${noun} arrived with this message.`;
 
-test("live: a client-attached image is captioned as one earlier READ on follow-up and retires cleanly on log curation", { requires: ["input:image"] }, async (t) => {
+test("{§tier-corpus} {§binary-parity} {§mimetype-image} {§tokenomics} live: a client-attached image is captioned as one earlier READ on follow-up and retires cleanly on log curation", { requires: ["input:image"] }, async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "plurnk-native-live-"));
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(async () => { await rm(projectRoot, { recursive: true, force: true }); });
@@ -86,7 +86,7 @@ test("live: a client-attached image is captioned as one earlier READ on follow-u
 for (const kind of [
     { modality: "pdf" as const, noun: "document", file: "contract.pdf", bytes: Buffer.from(buildPdf({ title: "Contract" })), question: "How many pages does contract.pdf have?", answer: /\b(1|one)\b/iu },
     { modality: "audio" as const, noun: "audio_clip", file: "clip.wav", bytes: wav(), question: "How long is clip.wav, in seconds?", answer: /\b(1|one)\b/iu },
-]) test(`live: a retained ${kind.modality} is reported as one earlier READ, never as a new arrival`, { requires: [`input:${kind.modality}`] }, async (t) => {
+]) test(`{§tier-corpus} {§binary-parity} {§pdf-magic} {§mimetype-audio} live: a retained ${kind.modality} is reported as one earlier READ, never as a new arrival`, { requires: [`input:${kind.modality}`] }, async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), `plurnk-native-${kind.modality}-`));
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(async () => { await rm(projectRoot, { recursive: true, force: true }); });

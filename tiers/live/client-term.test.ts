@@ -13,7 +13,7 @@ import { checkoutPath } from "@plurnk/plurnk-service/harness";
 
 const SERVICE = resolve(process.env.PLURNK_SERVICE_CHECKOUT ?? join(process.cwd(), ".."));
 
-test("live client: the terminal client's real-model Term tier passes against this service", {
+test("{§tier-corpus} {§cli-term-mode} {§cli-conformance} live client: the terminal client's real-model Term tier passes against this service", {
     timeout: 900_000,
     requires: ["checkout:client"],
 }, async () => {

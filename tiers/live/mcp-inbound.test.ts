@@ -15,7 +15,7 @@ import {
     waitFor,
 } from "@plurnk/plurnk-service/harness";
 
-test("live: inbound /mcp/<workspace>/<session> serves tools/call, resources/read, and live resource subscriptions across a model loop", async (t) => {
+test("{§tier-corpus} {§mcp-http-server} {§mcp-tasks} {§mcp-subscriptions} live: inbound /mcp/<workspace>/<session> serves tools/call, resources/read, and live resource subscriptions across a model loop", async (t) => {
     const run = await liveRun("live-mcp-inbound");
     const db = await openMigrated(run.dbPath);
     const http = await bindListener();

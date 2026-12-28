@@ -268,9 +268,14 @@ export const publishTierSessions = ({
 const collectNamesInSubprocess = (serviceRoot: string, files: readonly string[]): string[] => {
     const serviceCore = resolve(serviceRoot, "plurnk-core");
     const loaderPath = resolve(moduleDir, "loader.ts");
+    const driverUrl = pathToFileURL(resolve(moduleDir, "driver.ts")).href;
     const script = [
         `import { collectLiveTestNames } from "@plurnk/plurnk-service/harness";`,
-        `const names = await collectLiveTestNames(${JSON.stringify(files)});`,
+        `import { getCollectedDriverTestNames, setDriverCollectionMode } from ${JSON.stringify(driverUrl)};`,
+        `setDriverCollectionMode(true);`,
+        `const legacyNames = await collectLiveTestNames(${JSON.stringify(files)});`,
+        `setDriverCollectionMode(false);`,
+        `const names = [...new Set([...legacyNames, ...getCollectedDriverTestNames()])];`,
         `process.stdout.write(JSON.stringify(names) + "\\n");`,
     ].join("\n");
     const result = spawnSync(

@@ -30,7 +30,7 @@ const withMcpEnabled = (t: { after: (fn: () => void) => void }): void => {
     });
 };
 
-test("demo: two Plurnk daemons delegate multi-turn specialist work and exchange reply attachments over task-backed WAG /mcp", async (t) => {
+test("{§tier-corpus} {§auth-wag} {§mcp-wag} {§mcp-tasks} demo: two Plurnk daemons delegate multi-turn specialist work and exchange reply attachments over task-backed WAG /mcp", async (t) => {
     withMcpEnabled(t);
 
     const seal = `AUDIT_SEAL_${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
@@ -241,7 +241,7 @@ test("demo: two Plurnk daemons delegate multi-turn specialist work and exchange 
     }
 });
 
-test("demo: a zero-inference files:read WAG /mcp peer serves workspace files and SEP-2640 skills with zero remote model turns", async (t) => {
+test("{§tier-corpus} {§auth-wag} {§mcp-wag} {§mcp-declarative-skills} demo: a zero-inference files:read WAG /mcp peer serves workspace files and SEP-2640 skills with zero remote model turns", async (t) => {
     withMcpEnabled(t);
 
     const handbookMarker = `HANDBOOK_${crypto.randomUUID().slice(0, 8).toUpperCase()}`;

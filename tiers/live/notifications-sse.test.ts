@@ -76,7 +76,7 @@ const connectSse = async (url: string, headers: Readonly<Record<string, string>>
     };
 };
 
-test("live: GET /notifications hydrates Watch snapshots and replays missed model-loop transitions via Last-Event-ID", async (t) => {
+test("{§tier-corpus} {§notifications} {§application-session-observation} live: GET /notifications hydrates Watch snapshots and replays missed model-loop transitions via Last-Event-ID", async (t) => {
     const run = await liveRun("live-notifications-sse");
     const db = await openMigrated(run.dbPath);
     const http = await bindListener();

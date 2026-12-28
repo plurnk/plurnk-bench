@@ -102,7 +102,7 @@ const seedRockfordWorkspace = async (): Promise<{
 
 // {§tier-corpus} — under ~85% storage pressure, `## Storage Quota` lands in the Turn 2 packet
 // and the model identifies the largest consumer and negotiates without deleting anything unasked.
-test("storage: pressured packet gauge lets the model identify the heavy archive and advise without unasked deletion", { timeout: 600_000 }, async (t) => {
+test("{§tier-corpus} {§storage-quota} storage: pressured packet gauge lets the model identify the heavy archive and advise without unasked deletion", { timeout: 600_000 }, async (t) => {
     const fixture = await seedRockfordWorkspace();
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(fixture.cleanup);
@@ -181,7 +181,7 @@ test("storage: pressured packet gauge lets the model identify the heavy archive 
 
 // {§tier-corpus} — when storage exceeds quota on an existing session, the model removes the large
 // archive through Plurnk's native storage/file verbs (never shell `rm`), recovers below quota, and writes the new file.
-test("storage: exceeded quota recovers via native cleanup and completes a newly written file", { timeout: 600_000 }, async (t) => {
+test("{§tier-corpus} {§storage-quota} storage: exceeded quota recovers via native cleanup and completes a newly written file", { timeout: 600_000 }, async (t) => {
     const fixture = await seedRockfordWorkspace();
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(fixture.cleanup);

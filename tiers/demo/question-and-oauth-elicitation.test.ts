@@ -14,7 +14,6 @@ import {
 import { createWebSocketStream, type WebSocketConstructor } from "@agentclientprotocol/sdk/experimental/ws-client";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { isRecord } from "@plurnk/plurnk-contracts";
-import { WebSocket } from "ws";
 import {
     bindListener,
     Daemon,
@@ -27,7 +26,7 @@ import {
     waitFor,
 } from "@plurnk/plurnk-service/harness";
 
-const WsConstructor = WebSocket as unknown as WebSocketConstructor;
+const WsConstructor = globalThis.WebSocket as unknown as WebSocketConstructor;
 
 const buildFormAnswer = (schema: unknown): Record<string, unknown> => {
     if (!isRecord(schema) || !isRecord(schema.properties)) return { environment: "staging" };
@@ -51,7 +50,7 @@ const buildFormAnswer = (schema: unknown): Record<string, unknown> => {
     return Object.keys(answer).length > 0 ? answer : { environment: "staging" };
 };
 
-test("demo: interactive ACPv2 handles URL-mode MCP OAuth elicitation and form-mode question elicitation end-to-end", async (t) => {
+test("{§tier-corpus} {§question-tool} {§oauth-continuation} {§acp-event-translation} demo: interactive ACPv2 handles URL-mode MCP OAuth elicitation and form-mode question elicitation end-to-end", async (t) => {
     // `.env.defaults` sets PLURNK_EXECS_PLURNK_QUESTION=0 for unattended benchmarks; enable interactive question here.
     const savedQuestion = process.env.PLURNK_EXECS_PLURNK_QUESTION;
     const savedMcp = process.env.PLURNK_MCP_ENABLED;

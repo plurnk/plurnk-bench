@@ -1,10 +1,13 @@
 # Live & Demo Specimen Tiers
 
-Run the paid real-model `live` and `demo` specimen corpora against a candidate
-service and client checkout. Each specimen drives one or more real model loops
-through the platform's public harness surface (`@plurnk/plurnk-service/harness`)
-and retains a complete session database, digest, and `BenchRecord` under the
-benchmarks home.
+Run the paid real-model `live` and `demo` specimen corpora against candidate
+service, terminal client, and web workbench checkouts. Real-daemon drills boot
+`plurnk-service start` subprocesses through `tiers/driver.ts` on public package
+boundaries (`@plurnk/plurnk-service/launch`, `@plurnk/plurnk-acp/client` over
+native `globalThis.WebSocket`, `@plurnk/plurnk-client-kit`, `@plurnk/plurnk`
+CLI, `@plurnk/plurnk-web` Playwright, `@plurnk/plurnk-service/evidence`, and
+`@plurnk/plurnk-digest`), and every specimen retains a consolidated SQLite
+database, forensic `digest/`, and `BenchRecord` under the benchmarks home.
 
 Run commands from the repository root after the [shared setup](../README.md#setup).
 
@@ -17,14 +20,15 @@ Select clean, installed candidate checkouts (or a frozen pair prepared by
 ```sh
 export PLURNK_BENCHLET_SERVICE_ROOT=/path/to/plurnk-service
 export PLURNK_BENCHLET_CLIENT_ROOT=/path/to/plurnk
+export PLURNK_WEB_CHECKOUT=/path/to/plurnk-web
 export PLURNK_MODEL="your-model-alias"
 ```
 
 ## Run a tier or single specimen
 
 ```sh
-npm run tier:live -- --specimen "{§tier-corpus} live: delegate two isolated questions and consume their answers"
-npm run tier:demo -- --specimen "budget: attachments beyond the room land as receipts; the model retrieves the recovery site"
+npm run tier:live -- --specimen "{§tier-corpus} {§startup-admission} {§service-quiescence} {§auth-oauth} {§acp-daemon-client} {§acp-history-window} {§schedule-family} {§notifications} live: socket-activated (LISTEN_FDS=1) daemon refreshes 401 JWT on cold wake, runs outputSchema prompt with recurring hold obligation, hibernates quietly, and resumes via _plurnk_cursor"
+npm run tier:demo -- --specimen "{§tier-corpus} {§tokenomics} {§packet-assembly} budget: attachments beyond the room land as receipts; the model retrieves the recovery site"
 npm run tier:live
 npm run tier:demo
 ```

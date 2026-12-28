@@ -30,7 +30,7 @@ const provider = (): ModelProvider => new ModelProvider({
 });
 
 // {§tier-corpus}
-test("live llama-server honors PLURNK's request-scoped reasoning allowance", { requires: [...REQUIRES] }, async () => {
+test("{§tier-corpus} {§provider-effort} live llama-server honors PLURNK's request-scoped reasoning allowance", { requires: [...REQUIRES] }, async () => {
     const response = await provider().generate({
         sessionId: "llama-reasoning-contract",
         callKind: "bare",

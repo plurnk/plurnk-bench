@@ -18,7 +18,7 @@ interface Definition { alias: string; origin: string; state: string; definition?
 
 const REPORT = "build/report.json";
 
-test("members: a READ of an untracked file admits it as the model's own definition, with a notice, and the model answers from it", { timeout: 600_000 }, async (t) => {
+test("{§tier-corpus} {§membership-auto-add} members: a READ of an untracked file admits it as the model's own definition, with a notice, and the model answers from it", { timeout: 600_000 }, async (t) => {
     const fixture = await seedDemoFixture("members-miss");
     const lifetime = new AsyncDisposableStack();
     lifetime.defer(fixture.cleanup);

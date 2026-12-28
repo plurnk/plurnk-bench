@@ -39,7 +39,7 @@ test("{§tier-corpus} buildTierInvocation wires the candidate service lane, clie
         serviceRoot: "/tmp/lane-a/plurnk-service",
         clientRoot: "/tmp/lane-a/plurnk",
         runDir,
-        files: ["/tmp/plurnk-bench/tiers/live/bare.test.ts"],
+        files: ["/tmp/plurnk-bench/tiers/live/socket-hibernation.test.ts"],
         names: ["live: a + b (c)"],
     });
     assert.equal(invocation.cwd, "/tmp/lane-a/plurnk-service/plurnk-core");
@@ -134,7 +134,7 @@ test("{§tier-corpus} publishTierSessions writes per-session record.json and a u
                 verdicts: [
                     {
                         name: "live: bare completion",
-                        file: "tiers/live/bare.test.ts",
+                        file: "tiers/live/socket-hibernation.test.ts",
                         status: "passed",
                         durationMs: 1234.4,
                         reason: null,

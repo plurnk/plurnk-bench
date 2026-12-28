@@ -18,7 +18,7 @@ import { liveWorkspace, liveLoop } from "@plurnk/plurnk-service/harness";
 import { initializeDemoRepository } from "@plurnk/plurnk-service/harness";
 import { observedScriptExecution, type ScriptReceipt } from "./_script-oracle.ts";
 
-test("demo: 'write a script that greets me and run it' — script lands in workspace, runs, model reports the greeting", async (t) => {
+test("{§tier-corpus} {§exec-target-routing} {§execution-output-identity} demo: 'write a script that greets me and run it' — script lands in workspace, runs, model reports the greeting", async (t) => {
     const workspace = await mkdtemp(join(tmpdir(), "plurnk-demo-script-"));
     try {
         // Git membership gives the model an ordinary writable project workspace.

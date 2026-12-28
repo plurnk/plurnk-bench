@@ -11,7 +11,7 @@ import { failAfterCleanup } from "@plurnk/plurnk-service/harness";
 import { liveTest as test } from "@plurnk/plurnk-service/harness";
 import { initializeDemoRepository } from "@plurnk/plurnk-service/harness";
 
-test("demo: recover a quiet stock-report command and deliver its result", async (t) => {
+test("{§tier-corpus} {§session-wait-timing} {§exec-stream} demo: recover a quiet stock-report command and deliver its result", async (t) => {
     const lifetime = new AsyncDisposableStack();
     const sandbox = await mkdtemp(join(tmpdir(), "plurnk-demo-quiet-command-"));
     lifetime.defer(() => rm(sandbox, { recursive: true, force: true }));
