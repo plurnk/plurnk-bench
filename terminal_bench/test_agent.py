@@ -265,19 +265,48 @@ def install_harbor_stubs() -> None:
         def parse_version(self, stdout: str) -> str:
             return stdout.strip()
 
-        async def exec_as_agent(self, environment, command: str, env: dict[str, str] | None = None):
+        async def exec_as_agent(
+            self,
+            environment,
+            command: str,
+            env: dict[str, str] | None = None,
+            cwd: str | None = None,
+            timeout_sec: int | None = None,
+        ):
             if hasattr(environment, "exec"):
-                await environment.exec(command=command, env=env)
+                await environment.exec(command=command, cwd=cwd, env=env, timeout_sec=timeout_sec)
             else:
                 environment.command = command
                 environment.env = env
 
-        async def exec_as_root(self, environment, command: str, env: dict[str, str] | None = None):
+        async def exec_as_root(
+            self,
+            environment,
+            command: str,
+            env: dict[str, str] | None = None,
+            cwd: str | None = None,
+            timeout_sec: int | None = None,
+        ):
             if hasattr(environment, "exec"):
-                await environment.exec(command=command, user="root", env=env)
+                await environment.exec(
+                    command=command, cwd=cwd, user="root", env=env, timeout_sec=timeout_sec
+                )
             else:
                 environment.command = command
                 environment.env = env
+
+        async def ensure_system_dependencies(self, environment, packages: tuple[str, ...]) -> None:
+            if hasattr(environment, "exec"):
+                await environment.exec(command=f"ensure_system_dependencies {' '.join(packages)}", user="root")
+
+        async def _upload_config_text(
+            self, environment, *, content: str, remote_path: str, filename: str
+        ) -> None:
+            self.logs_dir.mkdir(parents=True, exist_ok=True)
+            local = self.logs_dir / filename
+            local.write_text(content, encoding="utf-8")
+            if hasattr(environment, "upload_file"):
+                await environment.upload_file(local, remote_path)
 
     sys.modules["harbor.agents.capabilities"].AgentCapabilities = AgentCapabilities
     sys.modules["harbor.agents.installed.base"].BaseInstalledAgent = BaseInstalledAgent
@@ -286,6 +315,9 @@ def install_harbor_stubs() -> None:
     sys.modules["harbor.models.agent.context"].AgentContext = AgentContext
     sys.modules["harbor.models.trajectories"].Trajectory = Trajectory
     sys.modules["harbor.models.trajectories"].Step = Step
+    traj_mod = types.ModuleType("harbor.models.trajectories.trajectory")
+    traj_mod.Trajectory = Trajectory
+    sys.modules["harbor.models.trajectories.trajectory"] = traj_mod
     sys.modules["harbor.models.trial.paths"].EnvironmentPaths = types.SimpleNamespace(
         agent_dir=PurePosixPath("/logs/agent"),
     )
@@ -505,7 +537,7 @@ class InstallationEvidenceTest(unittest.TestCase):
         log = (self.logs / "setup" / "install.log").read_text()
         self.assertIn("apt-get update stdout", log)
         self.assertIn("apt-get update stderr", log)
-        self.assertIn("apt-get install -y curl ca-certificates git tar stdout", log)
+        self.assertIn("apt-get install -y curl ca-certificates git tar libatomic1 stdout", log)
         self.assertIn("@plurnk/plurnk-service@14.9.1 @plurnk/plurnk@14.9.1 stdout", log)
         self.assertIn("14.9.1 (fixture)", log)
         self.assertIn("@plurnk/plurnk-service@14.9.1 fixture", log)
@@ -549,7 +581,7 @@ class InstallationEvidenceTest(unittest.TestCase):
         _, stderr = process.communicate(timeout=15)
         self.assertEqual(process.returncode, 0, stderr)
         log = (self.logs / "setup" / "install.log").read_text()
-        self.assertIn("apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc stdout", log)
+        self.assertIn("apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc libatomic stdout", log)
         self.assertNotIn("apt-get", log)
         urls = self.curl_log.read_text().splitlines()
         self.assertEqual(
@@ -569,7 +601,7 @@ class InstallationEvidenceTest(unittest.TestCase):
         _, stderr = process.communicate(timeout=15)
         self.assertEqual(process.returncode, 0, stderr)
         self.assertIn(
-            "dnf install -y curl ca-certificates git tar stdout",
+            "dnf install -y curl ca-certificates git tar libatomic stdout",
             (self.logs / "setup" / "install.log").read_text(),
         )
 

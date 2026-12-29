@@ -61,3 +61,23 @@ python -m terminal_bench.network_probe /path/to/task <provider-https-url> <unrel
 It checks provider access, unrelated-host denial, and restoration of the baseline
 using unauthenticated HTTPS, with no model or verifier call. See
 [SPEC.md](../SPEC.md#frontier-evidence-10-frontierharness-eval-v1-parity-lane-and-egress-probe).
+
+## HF Leaderboard Lite declarative manifest preflight
+
+[community/plurnk/manifest.json](community/plurnk/manifest.json) declares Plurnk's
+zero-Python community manifest (`schema: 1`) against the frozen `2026-12-18b`
+[community-light.manifest.json](community-light.manifest.json) (137 tasks) and
+[canary-12.manifest.json](canary-12.manifest.json) (12-task trap canary):
+
+```sh
+python -m terminal_bench.hlb_manifest
+python -m terminal_bench.hlb_runner --preflight --corpus canary-12
+python -m terminal_bench.hlb_runner --install-only --corpus canary-12 --task build-pmars
+PLURNK_MODEL="your-model-alias" python -m terminal_bench.hlb_runner \
+  --corpus canary-12 --setup deepseek \
+  --candidate-service-root ../plurnk-service --candidate-client-root ../plurnk
+```
+
+`hlb_runner` renders `manifest.json` directly into the container, proxies model calls
+through `meter_shim.py` on container loopback (`127.0.0.1:8787`), and writes
+`hlb-meter.jsonl` and `hlb-audit.json` beside `trajectory.json` ({§hf-lite-preflight}).

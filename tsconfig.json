@@ -34,6 +34,6 @@
             "@modelcontextprotocol/server": ["../plurnk-service/node_modules/@modelcontextprotocol/server/dist/index.d.mts"]
         }
     },
-    "include": ["src/**/*.ts", "deepswe/**/*.ts", "swebench/**/*.ts", "tiers/**/*.ts", "appworld/**/*.ts", "editlab/**/*.ts"],
+    "include": ["src/**/*.ts", "deepswe/**/*.ts", "swebench/**/*.ts", "tiers/**/*.ts", "appworld/**/*.ts", "editlab/**/*.ts", "terminal_bench/hlb-lite.test.ts", "terminal_bench/pack_candidate.ts"],
     "exclude": ["node_modules"]
 }

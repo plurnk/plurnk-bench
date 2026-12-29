@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "id": "plurnk",
+  "display": "Plurnk",
+  "vendor": "PossumTech",
+  "homepage": "https://github.com/plurnk/plurnk",
+  "license": "MIT",
+  "logo": "logo.svg",
+  "version": "14.5.0",
+  "install": {
+    "npm": {
+      "package": "@plurnk/plurnk",
+      "lock": "package-lock.json",
+      "node": "26.15.1",
+      "node_sha256": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
+      "node_musl_sha256": "c73d3bc92ade871b5d7a1f325deb7ea411503b3b7094b71833f7562a5b7bf0dd"
+    },
+    "system_packages": [
+      "curl",
+      "coreutils",
+      "tar",
+      "git",
+      "bash",
+      "ripgrep"
+    ]
+  },
+  "version_command": "<install>/node/bin/node <install>/node_modules/@plurnk/plurnk/bin/plurnk.js --version | tail -n 1",
+  "wire_api": "openai-chat-reasoning-content",
+  "key_env": "HLB_PLURNK_API_KEY",
+  "env": {
+    "PLURNK_PORT": "0",
+    "PLURNK_SERVICE_DB_PATH": "<logs>/plurnk.db",
+    "PLURNK_SERVICE_PROPOSALS": "accept",
+    "PLURNK_EXECS_PLURNK_QUESTION": "0",
+    "PLURNK_SERVICE_UPDATEABLE": "0",
+    "PLURNK_SCHEMES_HTTP_HOSTS": "[\"localhost\",\"127.0.0.1\",\"[::1]\"]",
+    "PLURNK_SCHEMES_HTTP_LLMS_TXT": "0",
+    "PLURNK_MCP_ENABLED": "0"
+  },
+  "files": [
+    {
+      "path": "$HOME/.config/plurnk/.env",
+      "format": "env",
+      "content": {
+        "PLURNK_PROVIDERS_PROVIDER_HLB_ADAPTER": "openai-compatible",
+        "PLURNK_PROVIDERS_PROVIDER_HLB_BASE_URL": "<base_url>",
+        "PLURNK_PROVIDERS_PROVIDER_HLB_API_KEY_ENV": "<key_env>",
+        "PLURNK_PROVIDERS_PROVIDER_HLB_REASONING_EFFORTS": "low,medium,high,xhigh,max",
+        "PLURNK_PROVIDERS_PROVIDER_HLB_INPUT_MODALITIES": {
+          "$if": "images",
+          "then": "image"
+        },
+        "PLURNK_PROVIDERS_CONTEXT_WINDOW": "<context_window>",
+        "PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS": "<max_output_tokens>",
+        "PLURNK_MODEL": "hlb/<model>",
+        "PLURNK_PROVIDERS_EFFORT": "<effort>"
+      }
+    }
+  ],
+  "run": "root=\"$PWD\"; if ! git -C \"$PWD\" rev-parse --show-toplevel >/dev/null 2>&1 && [ \"$PWD\" != / ]; then root=/; export PLURNK_MEMBERS_task=\"${PWD#/}/**\" PLURNK_MEMBERS_ENABLED=1; fi; <install>/node/bin/node <install>/node_modules/@plurnk/plurnk/bin/plurnk.js --json --yolo --auto --env-file \"$HOME/.config/plurnk/.env\" --project-root \"$root\" --model \"hlb/<model>\" --effort \"<effort>\" --share <logs>/trajectory.json < <task_file> > <logs>/plurnk.json 2> <logs>/plurnk-stderr.txt",
+  "after_run": [
+    "if [ -s <logs>/plurnk.db ] && [ ! -s <logs>/trajectory.json ]; then rm -f <logs>/trajectory.json && <install>/node/bin/node <install>/node_modules/@plurnk/plurnk-service/dist/service.js share <logs>/plurnk.db <logs>/trajectory.json --format=atif >/dev/null 2>><logs>/plurnk-stderr.txt || true; fi"
+  ],
+  "trajectory": "atif",
+  "notes": [
+    "Requires Node.js >= 26 (v26.15.1 linux-x64 and linux-x64-musl digests from official https://nodejs.org/dist/v26.15.1/SHASUMS256.txt).",
+    "Trajectory: writes native Harbor ATIF-v1.7 directly to <logs>/trajectory.json via --share on exit, with a zero-daemon offline SQLite WAL fallback in after_run if the container command is terminated externally.",
+    "Non-Git task directories below / (Terminal-Bench 2.1): sets --project-root / with PLURNK_MEMBERS_task=${PWD#/}/** so turn-0 file preview stays scoped to the working directory while tasks that edit /etc or /var remain addressable; Git repositories keep their own root."
+  ],
+  "board": {
+    "command": "plurnk --json --yolo --auto --model hlb/<model> --effort <effort> --share trajectory.json < <task_file>",
+    "wire_api": "Speaks Chat Completions (with reasoning_content replay) through a custom openai-compatible provider pointed at our proxy.",
+    "deviations": "Runs headless one-shot (--json --yolo --auto) over an ephemeral private-socket plurnk-service with PLURNK_SERVICE_PROPOSALS=accept and interactive question off. Configured with the route model's window, max_output_tokens, input modalities and reasoning effort; self-update, external MCP and non-loopback HTTP scheme reads are off; tools, card and agent-authored log curation as shipped."
+  },
+  "settings": {
+    "context_window": {
+      "given": true,
+      "path": [
+        "files",
+        "$HOME/.config/plurnk/.env",
+        "content",
+        "PLURNK_PROVIDERS_CONTEXT_WINDOW"
+      ],
+      "assumes": "the route model's context window (PLURNK_PROVIDERS_CONTEXT_WINDOW), bounding input capacity and flexing response tokens",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-providers/.env.defaults (PLURNK_PROVIDERS_CONTEXT_WINDOW)"
+    },
+    "output_limit": {
+      "given": true,
+      "path": [
+        "files",
+        "$HOME/.config/plurnk/.env",
+        "content",
+        "PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS"
+      ],
+      "sends": "max_tokens capped at min(35% of context_window, max_output_tokens) and flexed down to remaining window room (floor 4,096)",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-providers/src/env.ts (PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS, PLURNK_PROVIDERS_OUTPUT_BUDGET)"
+    },
+    "input_modalities": {
+      "given": true,
+      "path": [
+        "files",
+        "$HOME/.config/plurnk/.env",
+        "content",
+        "PLURNK_PROVIDERS_PROVIDER_HLB_INPUT_MODALITIES"
+      ],
+      "assumes": "image input enabled via PLURNK_PROVIDERS_PROVIDER_HLB_INPUT_MODALITIES=image when the route accepts images ($if: images); omitted (text-only) otherwise",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-providers/src/env.ts (declaredInputModalities)"
+    },
+    "compaction": {
+      "trigger": "none: the daemon never compacts, summarizes or folds history automatically",
+      "method": "agent-authored log curation through Plurnk's own note and kill verbs over its operational log",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/ARCHITECTURE.md"
+    },
+    "effort": {
+      "path": [
+        "run"
+      ],
+      "sends": "reasoning_effort = the run's effort on every Chat Completions call (--effort <effort> and PLURNK_PROVIDERS_EFFORT)",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-providers/src/catalogProvider.ts (reasoningCapabilities)"
+    },
+    "sampling": {
+      "sends": "no temperature, top_p or top_k unless configured; provider defaults apply as shipped",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-providers/.env.defaults"
+    },
+    "disabled": [
+      {
+        "feature": "self-update",
+        "path": [
+          "env",
+          "PLURNK_SERVICE_UPDATEABLE"
+        ],
+        "value": "0",
+        "why": "no npm registry update check or self-update during a trial"
+      },
+      {
+        "feature": "interactive human question tool",
+        "path": [
+          "env",
+          "PLURNK_EXECS_PLURNK_QUESTION"
+        ],
+        "value": "0",
+        "why": "unattended trial has no human operator to answer interactive prompts"
+      },
+      {
+        "feature": "external HTTP scheme hosts",
+        "path": [
+          "env",
+          "PLURNK_SCHEMES_HTTP_HOSTS"
+        ],
+        "value": "[\"localhost\",\"127.0.0.1\",\"[::1]\"]",
+        "why": "restricts built-in HTTP scheme reads to container loopback services"
+      },
+      {
+        "feature": "automatic llms.txt discovery",
+        "path": [
+          "env",
+          "PLURNK_SCHEMES_HTTP_LLMS_TXT"
+        ],
+        "value": "0",
+        "why": "avoids unsolicited /llms.txt probes when reading a local HTTP service"
+      },
+      {
+        "feature": "external MCP servers",
+        "path": [
+          "env",
+          "PLURNK_MCP_ENABLED"
+        ],
+        "value": "0",
+        "why": "no external MCP servers are configured in standalone sandbox trials"
+      }
+    ],
+    "tools": {
+      "default": "Plurnk's universal mcp statement tool as shipped: read, find, edit, note, kill, work (subagents), done, and discovered local executors (sh, js, python3)",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-contracts/SPEC.md"
+    },
+    "instructions": {
+      "files": "AGENTS.md discovered in the workspace root, plus Plurnk's built-in operating card",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-core/SPEC.md"
+    },
+    "permissions": {
+      "mode": "plurnk --yolo --auto with PLURNK_SERVICE_PROPOSALS=accept: unattended execution automatically accepts proposals inside the sandbox",
+      "source": "https://github.com/plurnk/plurnk/blob/v14.5.0/SPEC.md"
+    },
+    "loop": {
+      "limits": "runs until the session concludes with done (up to Plurnk's shipped 256-turn session ceiling)",
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.9.1/plurnk-core/.env.defaults (PLURNK_SERVICE_MAX_TURNS)"
+    }
+  }
+}
