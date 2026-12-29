@@ -6,12 +6,14 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { Share } from "@plurnk/plurnk-digest";
+import EvidenceReader from "@plurnk/plurnk-service/evidence";
 import { liveTest as test } from "@plurnk/plurnk-service/harness";
 import { liveLoop, liveWorkspace } from "@plurnk/plurnk-service/harness";
 import { LogEntryProjection } from "@plurnk/plurnk-service/harness";
 
 
-test("{§tier-corpus} {§log-kill-scope} {§turn-source-resources} {§digest-forensic-fidelity} live: broad log KILL retires READ receipts without erasing program artifacts", async (t) => {
+test("{§tier-corpus} {§log-kill-scope} {§turn-source-resources} {§digest-forensic-fidelity} {§atif-trajectory-export} live: broad log KILL retires READ receipts without erasing program artifacts or ATIF observations", async (t) => {
     const s = await liveWorkspace({ name: `live-log-history-${crypto.randomUUID()}` });
     let cleaned = false;
     try {
@@ -120,6 +122,23 @@ test("{§tier-corpus} {§log-kill-scope} {§turn-source-resources} {§digest-for
             assert.equal(await readFile(join(digestDir, `${turn.artifact}.${channel}.md`), "utf8"), content,
                 `curating READ receipts cannot erase or move the ${kind} source of turn ${turn_id}`);
         }
+
+        // {§atif-trajectory-export}: Harbor ATIF-v1.7 export over the real-model snapshot preserves
+        // pre-curation READ payloads across log:/// KILL while marking active_in_final_packet: false.
+        const { path: atifPath, trajectory } = Share.atif({
+            dbPath: join(s.runDir, "plurnk.db"),
+            dest: join(s.runDir, "trajectory.json"),
+            sessionId: modelSessionId,
+            openEvidence: EvidenceReader.open,
+        });
+        const atifDisk = JSON.parse(await readFile(atifPath, "utf8")) as { schema_version: string };
+        assert.equal(atifDisk.schema_version, "ATIF-v1.7");
+        assert.equal(trajectory.schema_version, "ATIF-v1.7");
+        assert.equal(trajectory.extra?.partial, false);
+        const retiredReadObs = trajectory.steps
+            .flatMap((step) => step.observation?.results ?? [])
+            .filter((obs) => obs.extra?.active_in_final_packet === false && (obs.content ?? "").length > 0);
+        assert.ok(retiredReadObs.length >= killedReads.length, "retired READ observations retain pre-curation content in ATIF");
     } finally {
         if (!cleaned) await s.cleanup();
     }
