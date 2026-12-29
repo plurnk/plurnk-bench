@@ -1,14 +1,16 @@
 import asyncio
 import importlib
+import os
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
-from pathlib import Path
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 
 def install_pier_stubs() -> None:
@@ -33,7 +35,7 @@ def install_pier_stubs() -> None:
     class BaseInstalledAgent:
         def __init__(self, *args, **kwargs):
             self._version = "test"
-            self._extra_env = {}
+            self._extra_env = dict(kwargs.get("extra_env") or {})
 
         def build_process_env(self, env):
             return env
@@ -70,17 +72,31 @@ def install_pier_stubs() -> None:
 
 
 install_pier_stubs()
+sys.path.insert(0, str(PurePosixPath(__file__).parent))
 driver = importlib.import_module("driver")
+
+_POSIX_TOOLS = (
+    "[", "awk", "bash", "cat", "chmod", "dirname", "env", "grep", "gzip", "ln",
+    "mkdir", "mktemp", "node", "printf", "pwd", "rm", "sed", "sh",
+    "sha256sum", "tar", "tee",
+)
 
 
 class DriverContractTest(unittest.TestCase):
-    def test_install_uses_exact_requested_versions(self):
-        agent = driver.PlurnkAgent(client_version="0.71.3", service_version="1.3.2")
-        command = agent.install_spec().steps[0].run
+    def test_install_uses_exact_requested_versions_and_verifies_cli_versions(self):
+        agent = driver.PlurnkAgent(client_version="14.9.1", service_version="14.9.1")
+        spec = agent.install_spec()
+        command = spec.steps[0].run
 
-        self.assertIn("@plurnk/plurnk-service@1.3.2", command)
-        self.assertIn("@plurnk/plurnk@0.71.3", command)
+        self.assertIn("@plurnk/plurnk-service@14.9.1", command)
+        self.assertIn("@plurnk/plurnk@14.9.1", command)
         self.assertNotIn("@latest", command)
+        self.assertNotIn("nodesource", command)
+        self.assertNotIn("setup_26.x", command)
+        self.assertIn("SHASUMS256.txt", command)
+        self.assertIn("plurnk --version", command)
+        self.assertIn("plurnk-service --version", command)
+        self.assertEqual(spec.verification_command, "plurnk --version && plurnk-service --version")
 
     def test_install_disables_registry_audit_requests(self):
         command = driver.PlurnkAgent().install_spec().steps[0].run
@@ -93,6 +109,99 @@ class DriverContractTest(unittest.TestCase):
 
         self.assertIn("git config --system user.name plurnk-candidate", command)
         self.assertIn("git config --system user.email candidate@plurnk.invalid", command)
+
+    def test_install_executes_verified_glibc_and_alpine_musl_bootstrap_and_rejects_bad_sha256(self):
+        fixture = (Path(__file__).resolve().parent.parent / "terminal_bench" / "fixtures" / "install-command.mjs")
+        with tempfile.TemporaryDirectory(prefix="plurnk-pier-install-") as directory:
+            root = Path(directory)
+            sys_bin = root / "sys-bin"
+            sys_bin.mkdir()
+            for tool in _POSIX_TOOLS:
+                resolved = shutil.which(tool)
+                if resolved:
+                    (sys_bin / tool).symlink_to(resolved)
+
+            node_dir = root / "opt-node"
+            local_dir = root / "usr-local"
+            alpine_release = root / "etc-alpine-release"
+            curl_log = root / "curl.log"
+
+            with patch.object(driver, "NODE_INSTALL_DIR", node_dir), \
+                 patch.object(driver, "LOCAL_PREFIX_DIR", local_dir), \
+                 patch.object(driver, "ALPINE_RELEASE_PATH", alpine_release):
+                command = driver.PlurnkAgent(
+                    client_version="14.9.1",
+                    service_version="14.9.1",
+                    node_dist_url="https://mirror.example/node26",
+                ).install_spec().steps[0].run
+
+            # Glibc + apt-get path
+            apt_bin = root / "apt-bin"
+            apt_bin.mkdir()
+            for name in ("apt-get", "curl", "git", "uname", "ldd"):
+                (apt_bin / name).symlink_to(fixture)
+            result = subprocess.run(
+                ["sh", "-c", command],
+                env={**os.environ, "PATH": f"{apt_bin}:{sys_bin}", "TEST_CURL_LOG": str(curl_log)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                curl_log.read_text().splitlines(),
+                [
+                    "https://mirror.example/node26/SHASUMS256.txt",
+                    "https://mirror.example/node26/node-v26.15.1-linux-x64.tar.gz",
+                ],
+            )
+            self.assertTrue((local_dir / "bin" / "node").is_symlink())
+            self.assertTrue((local_dir / "bin" / "plurnk").is_file())
+
+            # Alpine/musl + apk path
+            curl_log.unlink()
+            apk_bin = root / "apk-bin"
+            apk_bin.mkdir()
+            for name in ("apk", "curl", "git", "uname", "ldd"):
+                (apk_bin / name).symlink_to(fixture)
+            alpine_release.write_text("3.21.0\n")
+            result = subprocess.run(
+                ["sh", "-c", command],
+                env={
+                    **os.environ,
+                    "PATH": f"{apk_bin}:{sys_bin}",
+                    "TEST_CURL_LOG": str(curl_log),
+                    "TEST_LIBC": "musl",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc stdout", result.stdout)
+            self.assertEqual(
+                curl_log.read_text().splitlines(),
+                [
+                    "https://mirror.example/node26/SHASUMS256.txt",
+                    "https://mirror.example/node26/node-v26.15.1-linux-x64-musl.tar.gz",
+                ],
+            )
+
+            # SHA-256 mismatch failure
+            shutil.rmtree(node_dir)
+            shutil.rmtree(local_dir)
+            bad = subprocess.run(
+                ["sh", "-c", command],
+                env={
+                    **os.environ,
+                    "PATH": f"{apk_bin}:{sys_bin}",
+                    "TEST_LIBC": "musl",
+                    "TEST_BAD_SHA256": "1",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("SHA-256 mismatch", bad.stderr)
+            self.assertFalse(node_dir.exists())
 
     def test_snapshot_is_wal_safe_and_has_no_copy_fallback(self):
         agent = driver.PlurnkAgent()
