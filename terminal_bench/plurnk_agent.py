@@ -1,10 +1,12 @@
 """Harbor installed-agent for plurnk — the Terminal-Bench 4.0 family (#13/#16).
 
 Port of the proven DeepSWE Pier driver (deepswe/driver.py) to Harbor's
-BaseInstalledAgent: install Node >= 26 plus the published @plurnk pair into the
-task container, boot the daemon, drive one client one-shot with the task
-instruction as the prompt, and write the client --json record and daemon SQLite
-database directly into /logs/agent for forensics, including abrupt termination.
+BaseInstalledAgent: install Node >= 26 from verified official nodejs.org/dist
+archives plus the published @plurnk pair into the task container, boot the
+daemon, drive one client one-shot with the task instruction as the prompt, and
+write the client --json record, daemon SQLite database, and ATIF-v1.7
+trajectory.json directly into /logs/agent for forensics, including abrupt
+termination.
 
 Config reaches the in-container daemon by explicit forwarding (the #11 lesson):
 the model layer for the selected alias — its definition, alias-scoped knobs,
@@ -13,11 +15,12 @@ whole host environment.
 
 Run one task:
     harbor run -p .cache/terminal-bench/tasks/<task> \
-        -m fireox --agent terminal-bench.plurnk_agent:PlurnkAgent
+        -m fireox --agent terminal_bench.plurnk_agent:PlurnkAgent
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import functools
 import json
 import os
@@ -27,14 +30,20 @@ import subprocess
 from pathlib import Path
 from typing import override
 
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.trajectories import Step, Trajectory
 from harbor.models.trial.paths import EnvironmentPaths
 
 # @plurnk/* require Node >= 26 (package.json engines — the enterprise-image lesson).
 NODE_MAJOR = "26"
+DEFAULT_NODE_DIST_URL = f"https://nodejs.org/dist/latest-v{NODE_MAJOR}.x"
 APT_DIR = Path("/etc/apt")
+ALPINE_RELEASE_PATH = Path("/etc/alpine-release")
+NODE_INSTALL_DIR = Path("/opt/plurnk-node")
+LOCAL_PREFIX_DIR = Path("/usr/local")
 DAEMON_READY_TIMEOUT_S = 60
 # TB 4.0 calibrates every task to a FLAT 8h agent budget. {§config-carry}: a shorter
 # client timeout starves the model below the benchmark's allowance and understates
@@ -89,66 +98,153 @@ def _operator_env() -> dict[str, str]:
     return _env_file(Path(config_home) / "plurnk" / ".env")
 
 
+def _iter_trajectory_steps(trajectory: Trajectory) -> Iterator[Step]:
+    """Yield every step across root and embedded subagent trajectories."""
+    yield from trajectory.steps
+    for subagent in trajectory.subagent_trajectories or ():
+        yield from _iter_trajectory_steps(subagent)
+
+
 class PlurnkAgent(BaseInstalledAgent):
     """Drives plurnk (daemon + client) against one Terminal-Bench task."""
 
+    capabilities = AgentCapabilities(atif=True)
+
     def __init__(
         self,
-        client_timeout_sec: int = DEFAULT_CLIENT_TIMEOUT_S,
-        client_version: str | None = None,   # npm spec, e.g. "0.81.0"; None = latest
-        service_version: str | None = None,  # npm spec, e.g. "1.14.0"; None = latest
         *args,
+        client_timeout_sec: int = DEFAULT_CLIENT_TIMEOUT_S,
+        client_version: str | None = None,   # npm spec, e.g. "14.9.1"; None = latest
+        service_version: str | None = None,  # npm spec, e.g. "14.9.1"; None = latest
+        node_dist_url: str | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self._client_timeout_sec = int(client_timeout_sec)
         self._client_version = client_version
         self._service_version = service_version
+        self._node_dist_url = str(node_dist_url).strip() if node_dist_url else None
 
     @staticmethod
     def name() -> str:
         return "plurnk"
 
-    # The @plurnk CLIs use strict parseArgs with no --version; verify by PATH presence.
+    @override
+    def get_version_command(self) -> str | None:
+        return "plurnk --version"
+
+    @override
+    def parse_version(self, stdout: str) -> str:
+        text = stdout.strip()
+        match = re.search(r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)", text)
+        return match.group(1) if match else text
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         client = f"@plurnk/plurnk@{self._client_version or 'latest'}"
         service = f"@plurnk/plurnk-service@{self._service_version or 'latest'}"
+        dist_url = (
+            self._node_dist_url
+            or self._host_env("PLURNK_NODE_DIST_URL")
+            or DEFAULT_NODE_DIST_URL
+        ).rstrip("/")
         setup_dir = EnvironmentPaths.agent_dir / "setup"
+        node_dir = shlex.quote(str(NODE_INSTALL_DIR))
+        local_dir = shlex.quote(str(LOCAL_PREFIX_DIR))
+        local_bin = shlex.quote(str(LOCAL_PREFIX_DIR / "bin"))
+        alpine_release = shlex.quote(str(ALPINE_RELEASE_PATH))
         await self.exec_as_root(
             environment,
             command=(
                 "set -euo pipefail\n"
                 f"mkdir -p {shlex.quote(str(setup_dir))}\n"
                 "(\n"
-                "trap 'result=$?; printf \"plurnk setup: exit %s\\n\" \"$result\"' EXIT\n"
-                "if ! command -v apt-get >/dev/null 2>&1; then\n"
-                "  echo 'plurnk agent: unsupported base image (needs apt-get)' >&2; exit 1\n"
-                "fi\n"
-                "export DEBIAN_FRONTEND=noninteractive\n"
-                "echo 'plurnk setup: official archive HTTPS transport'\n"
-                f"for source in {shlex.quote(str(APT_DIR / 'sources.list'))} "
+                "tmp_dir=\"\"\n"
+                "trap 'result=$?; [ -n \"$tmp_dir\" ] && rm -rf \"$tmp_dir\"; printf \"plurnk setup: exit %s\\n\" \"$result\"' EXIT\n"
+                "if command -v apt-get >/dev/null 2>&1; then\n"
+                "  export DEBIAN_FRONTEND=noninteractive\n"
+                "  echo 'plurnk setup: official archive HTTPS transport'\n"
+                f"  for source in {shlex.quote(str(APT_DIR / 'sources.list'))} "
                 f"{shlex.quote(str(APT_DIR / 'sources.list.d'))}/*.list "
                 f"{shlex.quote(str(APT_DIR / 'sources.list.d'))}/*.sources; do\n"
-                "  [ -f \"$source\" ] || continue\n"
-                "  sed -E -i 's@http://(archive\\.ubuntu\\.com|security\\.ubuntu\\.com|ports\\.ubuntu\\.com|deb\\.debian\\.org|security\\.debian\\.org)/@https://\\1/@g' \"$source\"\n"
-                "done\n"
-                "echo 'plurnk setup: package indexes'\n"
-                "apt-get update\n"
-                "echo 'plurnk setup: base dependencies'\n"
-                "apt-get install -y curl ca-certificates git\n"
-                "echo 'plurnk setup: Node repository'\n"
-                f"curl -fsSL https://deb.nodesource.com/setup_{NODE_MAJOR}.x | bash -\n"
+                "    [ -f \"$source\" ] || continue\n"
+                "    sed -E -i 's@http://(archive\\.ubuntu\\.com|security\\.ubuntu\\.com|ports\\.ubuntu\\.com|deb\\.debian\\.org|security\\.debian\\.org)/@https://\\1/@g' \"$source\"\n"
+                "  done\n"
+                "  echo 'plurnk setup: package indexes'\n"
+                "  apt-get update\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  apt-get install -y curl ca-certificates git tar\n"
+                "elif command -v apk >/dev/null 2>&1; then\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc\n"
+                "elif command -v dnf >/dev/null 2>&1; then\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  dnf install -y curl ca-certificates git tar\n"
+                "elif command -v microdnf >/dev/null 2>&1; then\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  microdnf install -y curl ca-certificates git tar\n"
+                "elif command -v yum >/dev/null 2>&1; then\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  yum install -y curl ca-certificates git tar\n"
+                "else\n"
+                "  echo 'plurnk setup: base dependencies'\n"
+                "  for tool in curl git tar sha256sum; do\n"
+                "    if ! command -v \"$tool\" >/dev/null 2>&1; then\n"
+                "      echo \"plurnk agent: missing prerequisite $tool (no supported package manager found)\" >&2\n"
+                "      exit 1\n"
+                "    fi\n"
+                "  done\n"
+                "fi\n"
                 "echo 'plurnk setup: Node runtime'\n"
-                "apt-get install -y nodejs\n"
+                f"node_dist_url=\"${{PLURNK_NODE_DIST_URL:-{shlex.quote(dist_url)}}}\"\n"
+                "node_dist_url=\"${node_dist_url%/}\"\n"
+                "case \"$(uname -m)\" in\n"
+                "  x86_64|amd64) node_arch=\"x64\" ;;\n"
+                "  aarch64|arm64) node_arch=\"arm64\" ;;\n"
+                "  *) echo \"plurnk agent: unsupported architecture $(uname -m)\" >&2; exit 1 ;;\n"
+                "esac\n"
+                "libc_suffix=\"\"\n"
+                f"if [ -f {alpine_release} ] || {{ ldd --version 2>&1 || true; }} | grep -qi musl; then\n"
+                "  libc_suffix=\"-musl\"\n"
+                "fi\n"
+                "tmp_dir=\"$(mktemp -d)\"\n"
+                "curl -fsSL \"$node_dist_url/SHASUMS256.txt\" -o \"$tmp_dir/SHASUMS256.txt\"\n"
+                f"tarball_pattern=\"^node-v{NODE_MAJOR}\\\\.[0-9.]+-linux-${{node_arch}}${{libc_suffix}}\\\\.tar\\\\.gz$\"\n"
+                "shasum_entry=\"$(awk -v pat=\"$tarball_pattern\" 'length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ && $2 ~ pat { print tolower($1) \" \" $2; exit }' \"$tmp_dir/SHASUMS256.txt\")\"\n"
+                "if [ -z \"$shasum_entry\" ]; then\n"
+                f"  echo \"plurnk agent: no node-v{NODE_MAJOR}.*-linux-${{node_arch}}${{libc_suffix}}.tar.gz entry in $node_dist_url/SHASUMS256.txt\" >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "expected_sha=\"${shasum_entry%% *}\"\n"
+                "node_tarball=\"${shasum_entry#* }\"\n"
+                "curl -fsSL \"$node_dist_url/$node_tarball\" -o \"$tmp_dir/$node_tarball\"\n"
+                "actual_sha=\"$(sha256sum \"$tmp_dir/$node_tarball\" | awk '{ print tolower($1) }')\"\n"
+                "if [ \"$actual_sha\" != \"$expected_sha\" ]; then\n"
+                "  echo \"plurnk agent: SHA-256 mismatch for $node_tarball (expected $expected_sha, got $actual_sha)\" >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                f"rm -rf {node_dir}\n"
+                f"mkdir -p {node_dir} {local_bin}\n"
+                f"tar -xzf \"$tmp_dir/$node_tarball\" -C {node_dir} --strip-components=1\n"
+                f"chmod -R a+rX {node_dir}\n"
+                f"chmod a+rx {local_dir} {local_bin}\n"
+                "for bin_name in node npm npx; do\n"
+                f"  ln -sf {node_dir}/bin/\"$bin_name\" {local_bin}/\"$bin_name\"\n"
+                "done\n"
+                f"export PATH={local_bin}:\"$PATH\"\n"
+                "case \"$(node --version)\" in\n"
+                f"  v{NODE_MAJOR}.*) ;;\n"
+                f"  *) echo \"plurnk agent: expected Node v{NODE_MAJOR}.x, got $(node --version)\" >&2; exit 1 ;;\n"
+                "esac\n"
                 "echo 'plurnk setup: published packages'\n"
-                f"npm install -g --ignore-scripts --no-audit --no-fund {shlex.quote(service)} {shlex.quote(client)}\n"
+                f"npm install -g --ignore-scripts --no-audit --no-fund --prefix {local_dir} {shlex.quote(service)} {shlex.quote(client)}\n"
+                f"chmod -R a+rX {local_dir}/lib/node_modules 2>/dev/null || true\n"
                 # Identity provisioning (#460): tasks may drive git; an identity-less
                 # container turns every commit into harness friction.
                 "git config --system user.name plurnk-candidate\n"
                 "git config --system user.email candidate@plurnk.invalid\n"
-                "command -v plurnk\n"
-                "command -v plurnk-service\n"
+                "plurnk --version\n"
+                "plurnk-service --version\n"
                 f") 2>&1 | tee {shlex.quote(str(setup_dir / 'install.log'))}\n"
             ),
             env={"DEBIAN_FRONTEND": "noninteractive"},
@@ -208,8 +304,35 @@ class PlurnkAgent(BaseInstalledAgent):
             env[f"PLURNK_BASEURL_{model}"] = base_url
         return env
 
+    @override
     def populate_context_post_run(self, context: AgentContext) -> None:
-        return None
+        trajectory_path = self.logs_dir / "trajectory.json"
+        if not trajectory_path.is_file():
+            return
+        trajectory = Trajectory.model_validate(
+            json.loads(trajectory_path.read_text(encoding="utf-8"))
+        )
+        step_metrics = [
+            step.metrics
+            for step in _iter_trajectory_steps(trajectory)
+            if step.metrics is not None
+        ]
+        if step_metrics:
+            context.n_input_tokens = sum(m.prompt_tokens or 0 for m in step_metrics)
+            context.n_output_tokens = sum(m.completion_tokens or 0 for m in step_metrics)
+            context.n_cache_tokens = sum(m.cached_tokens or 0 for m in step_metrics)
+        elif trajectory.final_metrics is not None:
+            if trajectory.final_metrics.total_prompt_tokens is not None:
+                context.n_input_tokens = trajectory.final_metrics.total_prompt_tokens
+            if trajectory.final_metrics.total_completion_tokens is not None:
+                context.n_output_tokens = trajectory.final_metrics.total_completion_tokens
+            if trajectory.final_metrics.total_cached_tokens is not None:
+                context.n_cache_tokens = trajectory.final_metrics.total_cached_tokens
+        if (
+            trajectory.final_metrics is not None
+            and trajectory.final_metrics.total_cost_usd is not None
+        ):
+            context.cost_usd = trajectory.final_metrics.total_cost_usd
 
     @with_prompt_template
     async def run(
@@ -221,6 +344,7 @@ class PlurnkAgent(BaseInstalledAgent):
         stderr = agent_dir / "plurnk.client.stderr"
         daemon_log = agent_dir / "plurnk-service.log"
         db_dest = agent_dir / "plurnk.db"
+        trajectory = agent_dir / "trajectory.json"
 
         env = self._model_env()
         env["NODE_USE_ENV_PROXY"] = "1"
@@ -228,15 +352,19 @@ class PlurnkAgent(BaseInstalledAgent):
         # Disable HTTP schemes so web tools and their teaching are omitted
         # (contamination honesty, the DeepSWE posture).
         env["PLURNK_SCHEMES_HTTP_ENABLED"] = "0"
-        question = self._host_env("PLURNK_EXECS_PLURNK_QUESTION")
-        if question is None:
-            question = _env_file(Path(__file__).resolve().parent.parent / ".env.defaults")["PLURNK_EXECS_PLURNK_QUESTION"]
-        env["PLURNK_EXECS_PLURNK_QUESTION"] = question
+        defaults = _env_file(_BENCH_ROOT / ".env.defaults")
+        for key in ("PLURNK_EXECS_PLURNK_QUESTION", "PLURNK_SERVICE_PROPOSALS"):
+            value = self._host_env(key)
+            env[key] = defaults[key] if value is None else value
 
         # {§frontier-evidence}: persistence must not depend on reaching an exit hook.
         command = f"""
 set -uo pipefail
-mkdir -p {shlex.quote(str(agent_dir))}
+agent_dir={shlex.quote(str(agent_dir))}
+daemon_log={shlex.quote(str(daemon_log))}
+db_dest={shlex.quote(str(db_dest))}
+trajectory={shlex.quote(str(trajectory))}
+mkdir -p "$agent_dir"
 project_root="$PWD"
 if ! git -C "$PWD" rev-parse --show-toplevel >/dev/null 2>&1; then
   if [ "$PWD" = / ]; then
@@ -246,7 +374,7 @@ if ! git -C "$PWD" rev-parse --show-toplevel >/dev/null 2>&1; then
   project_root=/
   export PLURNK_MEMBERS_task="${{PWD#/}}/**" PLURNK_MEMBERS_ENABLED=1
 fi
-plurnk-service start > {shlex.quote(str(daemon_log))} 2>&1 &
+plurnk-service start > "$daemon_log" 2>&1 &
 daemon_pid=$!
 cleanup() {{
   result=$?
@@ -257,6 +385,9 @@ cleanup() {{
   if [ "$daemon_result" -ne 0 ] && [ "$daemon_result" -ne 143 ]; then
     echo "plurnk agent: daemon exited $daemon_result" >&2
     result=$daemon_result
+  fi
+  if [ -s "$db_dest" ] && [ ! -e "$trajectory" ]; then
+    plurnk-service share "$db_dest" "$trajectory" --format=atif >/dev/null 2>>"$daemon_log" || true
   fi
   exit "$result"
 }}
@@ -273,7 +404,7 @@ if [ "$ready" -ne 1 ]; then
   echo 'plurnk agent: daemon did not become ready' >&2
   exit 1
 fi
-plurnk --json --auto --project-root "$project_root" --timeout-ms {self._client_timeout_sec * 1000} -- {escaped} \
+plurnk --json --yolo --auto --project-root "$project_root" --timeout-ms {self._client_timeout_sec * 1000} -- {escaped} \
   > {shlex.quote(str(record))} 2> {shlex.quote(str(stderr))}
 client_result=$?
 printf '%s\\n' "$client_result" > {shlex.quote(str(agent_dir / 'client-exit-code.txt'))}
