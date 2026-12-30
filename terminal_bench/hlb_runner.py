@@ -35,11 +35,33 @@ import threading
 import time
 from typing import Any, override
 
-from harbor.agents.capabilities import AgentCapabilities
-from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
-from harbor.environments.base import BaseEnvironment
-from harbor.models.agent.context import AgentContext
-from harbor.models.trajectories import Step, Trajectory
+try:
+    from harbor.agents.capabilities import AgentCapabilities
+    from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
+    from harbor.environments.base import BaseEnvironment
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.trajectories import Step, Trajectory
+
+    HAS_HARBOR = True
+except ModuleNotFoundError:
+    HAS_HARBOR = False
+
+    class _StubAgentCapabilities:
+        def __init__(self, *, atif: bool = False) -> None:
+            self.atif = atif
+
+    AgentCapabilities = _StubAgentCapabilities  # type: ignore[assignment,misc]
+    BaseEnvironment = Any  # type: ignore[assignment,misc]
+    AgentContext = Any  # type: ignore[assignment,misc]
+    Step = Any  # type: ignore[assignment,misc]
+    Trajectory = Any  # type: ignore[assignment,misc]
+
+    class BaseInstalledAgent:  # type: ignore[no-redef]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ModuleNotFoundError("harbor is required to instantiate HlbCommunityAgent")
+
+    def with_prompt_template(fn: Any) -> Any:
+        return fn
 
 from terminal_bench import hlb_atif_audit, hlb_manifest
 from terminal_bench.meter_shim import MeterShimConfig, MeterShimServer
@@ -54,7 +76,7 @@ SETUP_PRESETS: dict[str, dict[str, Any]] = {
         "name": "GLM low",
         "route_model": "zai-org/GLM-5.3-Flash",
         "effort": "low",
-        "context_window": 202_752,
+        "context_window": 1_048_576,
         "max_output_tokens": 131_072,
         "strict_window": False,
         "input_modalities": ["text", "image"],
@@ -63,8 +85,8 @@ SETUP_PRESETS: dict[str, dict[str, Any]] = {
         "name": "DeepSeek low",
         "route_model": "deepseek-ai/DeepSeek-V4.1-Flash",
         "effort": "low",
-        "context_window": 131_072,
-        "max_output_tokens": 65_536,
+        "context_window": 1_048_576,
+        "max_output_tokens": 393_216,
         "strict_window": False,
         "input_modalities": ["text", "image"],
     },
@@ -72,10 +94,10 @@ SETUP_PRESETS: dict[str, dict[str, Any]] = {
         "name": "Inkling 2 Mini (DeepInfra) max",
         "route_model": "thinkingmachines/Inkling-2-Mini@deepinfra",
         "effort": "max",
-        "context_window": 262_144,
-        "max_output_tokens": 32_768,
+        "context_window": 1_048_576,
+        "max_output_tokens": 943_718,
         "strict_window": False,
-        "input_modalities": ["text"],
+        "input_modalities": ["text", "image"],
     },
 }
 
@@ -131,7 +153,67 @@ def _parse_env_file(path: Path) -> dict[str, str]:
     return json.loads(out.stdout)
 
 
-def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = None) -> dict[str, Any]:
+def _parse_positive_int(raw: Any) -> int | None:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    text = str(raw).strip()
+    if not text or not text.isdigit():
+        return None
+    val = int(text)
+    return val if val > 0 else None
+
+
+def lookup_plurnk_catalog(
+    provider_id: str,
+    model_id: str,
+    *,
+    cache_home: str | None = None,
+) -> dict[str, Any]:
+    """Query `@plurnk/plurnk-models` (with XDG `models.db` cache overlay when present) for provider & model limits."""
+    resolved_cache_home = cache_home or os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache_db = str(Path(resolved_cache_home) / "plurnk" / "models.db")
+    out = subprocess.run(
+        [
+            "node",
+            "-e",
+            'const fs = require("node:fs");'
+            'const { loadCatalogCache, lookupProvider, resolveModel } = require("@plurnk/plurnk-models");'
+            "const [providerId, modelId, cacheDb] = process.argv.slice(1);"
+            "if (cacheDb && fs.existsSync(cacheDb)) loadCatalogCache(cacheDb);"
+            "const provider = lookupProvider(providerId);"
+            "const resolved = resolveModel(providerId, modelId);"
+            "process.stdout.write(JSON.stringify({"
+            "  provider: provider || null,"
+            "  modelId: resolved ? resolved.id : null,"
+            "  model: resolved ? resolved.info : null,"
+            "}));",
+            provider_id,
+            model_id,
+            cache_db,
+        ],
+        cwd=_BENCH_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    doc = json.loads(out.stdout)
+    model_info = doc.get("model") if isinstance(doc, dict) and isinstance(doc.get("model"), dict) else None
+    return {
+        "provider": doc.get("provider") if isinstance(doc, dict) and isinstance(doc.get("provider"), dict) else None,
+        "model_id": doc.get("modelId") if isinstance(doc, dict) and isinstance(doc.get("modelId"), str) else None,
+        "context_window": _parse_positive_int(model_info.get("contextWindow")) if model_info else None,
+        "max_output_tokens": _parse_positive_int(model_info.get("maxOutputTokens")) if model_info else None,
+    }
+
+
+def resolve_host_upstream_alias(
+    alias: str,
+    extra_env: dict[str, str] | None = None,
+    *,
+    upstream_model_override: str | None = None,
+) -> dict[str, Any]:
     """Resolve a host Plurnk model alias (e.g. `rtx5070` or `deepdumb`) to an OpenAI-compatible upstream."""
     config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     merged = {
@@ -143,33 +225,24 @@ def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = N
     route = merged.get(f"PLURNK_MODEL_{alias}") or (alias if "/" in alias else None)
     if not route or "/" not in route:
         raise ValueError(f"cannot resolve host Plurnk model alias {alias!r} (PLURNK_MODEL_{alias} unset)")
-    provider_id, upstream_model = route.split("/", 1)
+    provider_id, route_upstream_model = route.split("/", 1)
+    upstream_model = upstream_model_override or route_upstream_model
     prefix = re.sub(r"[^A-Za-z0-9]", "_", provider_id).upper()
+
+    catalog = lookup_plurnk_catalog(
+        provider_id,
+        upstream_model,
+        cache_home=merged.get("XDG_CACHE_HOME"),
+    )
+    provider_info = catalog["provider"]
 
     base_url = (
         merged.get(f"PLURNK_BASEURL_{alias}")
         or merged.get(f"PLURNK_PROVIDERS_PROVIDER_{prefix}_BASE_URL")
         or merged.get(f"{prefix}_BASE_URL")
         or _NATIVE_DEFAULT_URLS.get(provider_id)
+        or (provider_info.get("api") if isinstance(provider_info, dict) and isinstance(provider_info.get("api"), str) else None)
     )
-    if not base_url:
-        out = subprocess.run(
-            [
-                "node",
-                "-e",
-                'const { lookupProvider } = require("@plurnk/plurnk-models");'
-                "const p = lookupProvider(process.argv[1]);"
-                "process.stdout.write(JSON.stringify(p || null));",
-                provider_id,
-            ],
-            cwd=_BENCH_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        info = json.loads(out.stdout)
-        if isinstance(info, dict) and isinstance(info.get("api"), str):
-            base_url = info["api"]
     if not base_url:
         raise ValueError(f"cannot resolve upstream base URL for alias {alias!r} (provider {provider_id!r})")
 
@@ -177,22 +250,8 @@ def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = N
     api_key: str | None = None
     if key_env_name:
         api_key = merged.get(key_env_name)
-    else:
-        out = subprocess.run(
-            [
-                "node",
-                "-e",
-                'const { lookupProvider } = require("@plurnk/plurnk-models");'
-                "const p = lookupProvider(process.argv[1]);"
-                "process.stdout.write(JSON.stringify(p ? p.env : []));",
-                provider_id,
-            ],
-            cwd=_BENCH_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        for candidate_name in json.loads(out.stdout):
+    elif isinstance(provider_info, dict) and isinstance(provider_info.get("env"), list):
+        for candidate_name in provider_info["env"]:
             if isinstance(candidate_name, str) and merged.get(candidate_name):
                 api_key = merged[candidate_name]
                 break
@@ -217,6 +276,23 @@ def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = N
                     for item in data_list
                 ):
                     is_llama_server = True
+
+    catalog_cw = catalog["context_window"]
+    catalog_max_out = catalog["max_output_tokens"]
+    alias_cw = _parse_positive_int(merged.get(f"PLURNK_PROVIDERS_CONTEXT_WINDOW_{alias}"))
+    alias_max_out = _parse_positive_int(merged.get(f"PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS_{alias}"))
+
+    upstream_cw = (
+        min(catalog_cw, alias_cw)
+        if (catalog_cw is not None and alias_cw is not None)
+        else (catalog_cw if catalog_cw is not None else alias_cw)
+    )
+    upstream_max_out = (
+        min(catalog_max_out, alias_max_out)
+        if (catalog_max_out is not None and alias_max_out is not None)
+        else (catalog_max_out if catalog_max_out is not None else alias_max_out)
+    )
+
     return {
         "alias": alias,
         "provider_id": provider_id,
@@ -224,6 +300,70 @@ def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = N
         "upstream_base_url": base_url,
         "upstream_api_key": api_key,
         "is_llama_server": is_llama_server,
+        "catalog_context_window": catalog_cw,
+        "catalog_max_output_tokens": catalog_max_out,
+        "upstream_context_window": upstream_cw,
+        "upstream_max_output_tokens": upstream_max_out,
+    }
+
+
+def _parse_bool_override(val: bool | str | None, default: bool) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    lowered = str(val).strip().lower()
+    if lowered in ("1", "true", "yes"):
+        return True
+    if lowered in ("0", "false", "no"):
+        return False
+    raise ValueError(f"invalid boolean override: {val!r}")
+
+
+def resolve_setup_limits(
+    setup: str | None = None,
+    *,
+    context_window: int | str | None = None,
+    max_output_tokens: int | str | None = None,
+    strict_window: bool | str | None = None,
+    input_modalities: str | list[str] | None = None,
+    upstream_resolved: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve effective HLB setup limits, clamping to explicit overrides and upstream catalog hard ceilings."""
+    preset = SETUP_PRESETS.get((setup or "").lower(), {})
+    if isinstance(input_modalities, str):
+        resolved_modalities = [m.strip() for m in input_modalities.split(",") if m.strip()]
+    elif isinstance(input_modalities, list):
+        resolved_modalities = list(input_modalities)
+    else:
+        resolved_modalities = list(preset.get("input_modalities") or ["text", "image"])
+
+    cw = int(context_window) if context_window is not None else int(preset.get("context_window", 262_144))
+    max_out = int(max_output_tokens) if max_output_tokens is not None else int(preset.get("max_output_tokens", 32_768))
+    if cw < 1:
+        raise ValueError(f"context_window must be a positive integer (got {cw})")
+    if max_out < 1:
+        raise ValueError(f"max_output_tokens must be a positive integer (got {max_out})")
+
+    if upstream_resolved is not None:
+        upstream_cw = upstream_resolved.get("upstream_context_window")
+        if upstream_cw is None:
+            upstream_cw = upstream_resolved.get("catalog_context_window")
+        if isinstance(upstream_cw, int) and upstream_cw > 0:
+            cw = min(cw, upstream_cw)
+
+        upstream_max_out = upstream_resolved.get("upstream_max_output_tokens")
+        if upstream_max_out is None:
+            upstream_max_out = upstream_resolved.get("catalog_max_output_tokens")
+        if isinstance(upstream_max_out, int) and upstream_max_out > 0:
+            max_out = min(max_out, upstream_max_out)
+
+    max_out = min(max_out, cw)
+    return {
+        "context_window": cw,
+        "max_output_tokens": max_out,
+        "strict_window": _parse_bool_override(strict_window, bool(preset.get("strict_window", False))),
+        "input_modalities": resolved_modalities,
     }
 
 
@@ -480,19 +620,28 @@ class HlbCommunityAgent(BaseInstalledAgent):
         preset = SETUP_PRESETS.get((setup or "").lower(), {})
         resolved_route = route_model or preset.get("route_model") or self.model_name or "deepseek-ai/DeepSeek-V4.1-Flash"
         resolved_effort = effort or preset.get("effort") or "low"
-        if isinstance(input_modalities, str):
-            resolved_modalities = [m.strip() for m in input_modalities.split(",") if m.strip()]
-        elif isinstance(input_modalities, list):
-            resolved_modalities = list(input_modalities)
-        else:
-            resolved_modalities = list(preset.get("input_modalities") or ["text", "image"])
-
-        self._limits: dict[str, Any] = {
-            "context_window": int(context_window if context_window is not None else preset.get("context_window", 262_144)),
-            "max_output_tokens": int(max_output_tokens if max_output_tokens is not None else preset.get("max_output_tokens", 32_768)),
-            "strict_window": bool(strict_window if strict_window is not None else preset.get("strict_window", False)),
-            "input_modalities": resolved_modalities,
-        }
+        self._upstream_alias = upstream_alias
+        self._upstream_url = upstream_url
+        self._upstream_model = upstream_model
+        self._upstream_key_env = upstream_key_env
+        self._upstream_effort = upstream_effort
+        self._resolved_upstream = (
+            resolve_host_upstream_alias(
+                upstream_alias,
+                self._extra_env,
+                upstream_model_override=upstream_model,
+            )
+            if upstream_alias
+            else None
+        )
+        self._limits = resolve_setup_limits(
+            setup,
+            context_window=context_window,
+            max_output_tokens=max_output_tokens,
+            strict_window=strict_window,
+            input_modalities=input_modalities,
+            upstream_resolved=self._resolved_upstream,
+        )
         self._route_model = str(resolved_route)
         self._effort = str(resolved_effort)
         self._meter_url = str(meter_url)
@@ -522,11 +671,6 @@ class HlbCommunityAgent(BaseInstalledAgent):
             node_dist_base_url=self._node_dist_base_url,
             candidate_tarballs=container_tarballs,
         )
-        self._upstream_alias = upstream_alias
-        self._upstream_url = upstream_url
-        self._upstream_model = upstream_model
-        self._upstream_key_env = upstream_key_env
-        self._upstream_effort = upstream_effort
 
     @staticmethod
     @override
@@ -584,7 +728,11 @@ class HlbCommunityAgent(BaseInstalledAgent):
 
     def _build_meter_config(self, sandbox_key: str) -> MeterShimConfig | None:
         if self._upstream_alias:
-            resolved = resolve_host_upstream_alias(self._upstream_alias, self._extra_env)
+            resolved = self._resolved_upstream or resolve_host_upstream_alias(
+                self._upstream_alias,
+                self._extra_env,
+                upstream_model_override=self._upstream_model,
+            )
             upstream_effort = self._upstream_effort
             if upstream_effort is None and resolved["is_llama_server"] and self._effort == "max":
                 upstream_effort = "high"
@@ -850,6 +998,7 @@ def write_campaign_provenance(
     candidate_overlay: bool,
     jobs: int,
     planned_rows: list[dict[str, Any]],
+    setup_config: dict[str, Any] | None = None,
 ) -> Path:
     """Write or refresh `<jobs_dir>/campaign.json` provenance before task dispatch."""
     campaign_path = jobs_dir / "campaign.json"
@@ -868,7 +1017,7 @@ def write_campaign_provenance(
         "corpus": corpus,
         "corpusVersion": corpus_version,
         "setupName": setup_name,
-        "setup": SETUP_PRESETS[setup_name],
+        "setup": dict(setup_config or SETUP_PRESETS[setup_name]),
         "upstreamAlias": upstream_alias,
         "manifestVersion": manifest_version,
         "packageDependencies": pkg_deps,
@@ -918,6 +1067,9 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--benchmark", default=None, choices=("terminal-bench-2.1", "deep-swe"))
     parser.add_argument("--setup", default="deepseek", choices=tuple(SETUP_PRESETS.keys()))
     parser.add_argument("--upstream-alias", default=os.environ.get("PLURNK_MODEL"), help="Host Plurnk model alias (e.g. rtx5070, deepdumb)")
+    parser.add_argument("--context-window", type=int, default=None, help="Optional explicit context_window override / ceiling")
+    parser.add_argument("--max-output-tokens", type=int, default=None, help="Optional explicit max_output_tokens override / ceiling")
+    parser.add_argument("--input-modalities", default=None, help="Optional comma-separated input modalities override (e.g. text or text,image)")
     parser.add_argument("--candidate-service-root", default=None, help="Local plurnk-service checkout to pack candidate tarballs from")
     parser.add_argument("--candidate-client-root", default=None, help="Local plurnk client checkout to pack candidate tarballs from")
     parser.add_argument("--candidate-tarballs-dir", type=Path, default=None, help="Pre-packed candidate *.tgz folder")
@@ -969,6 +1121,17 @@ def _main(argv: list[str] | None = None) -> int:
 
     missing_paths = [r for r in selected if not (r["path"] / "task.toml").is_file()]
     if args.preflight:
+        preflight_upstream: dict[str, Any] | None = None
+        if args.upstream_alias:
+            with contextlib.suppress(ValueError):
+                preflight_upstream = resolve_host_upstream_alias(args.upstream_alias)
+        effective_limits = resolve_setup_limits(
+            args.setup,
+            context_window=args.context_window,
+            max_output_tokens=args.max_output_tokens,
+            input_modalities=args.input_modalities,
+            upstream_resolved=preflight_upstream,
+        )
         summary = {
             "ok": len(missing_paths) == 0,
             "manifest": {
@@ -978,7 +1141,7 @@ def _main(argv: list[str] | None = None) -> int:
             },
             "corpus": args.corpus,
             "corpus_version": corpus_version,
-            "setup": SETUP_PRESETS[args.setup],
+            "setup": {**SETUP_PRESETS[args.setup], **effective_limits},
             "upstream_alias": args.upstream_alias,
             "tasks_selected": len(selected),
             "missing_task_paths": [f"{r['benchmark']}/{r['task']}" for r in missing_paths],
@@ -997,6 +1160,20 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.install_only and not args.upstream_alias:
         sys.stderr.write("error: set --upstream-alias (or PLURNK_MODEL) for live Gate 1 / Gate 2 trials\n")
         return 2
+
+    resolved_upstream = (
+        resolve_host_upstream_alias(args.upstream_alias)
+        if (args.upstream_alias and not args.install_only)
+        else None
+    )
+    effective_limits = resolve_setup_limits(
+        args.setup,
+        context_window=args.context_window,
+        max_output_tokens=args.max_output_tokens,
+        input_modalities=args.input_modalities,
+        upstream_resolved=resolved_upstream,
+    )
+    effective_setup = {**SETUP_PRESETS[args.setup], **effective_limits}
 
     bench_home = Path(os.environ.get("PLURNK_BENCH_HOME") or (_BENCH_ROOT.parent / "benchmarks")).resolve()
     stamp = subprocess.run(["date", "-u", "+%Y%m%dT%H%M%SZ"], capture_output=True, text=True, check=True).stdout.strip()
@@ -1021,6 +1198,7 @@ def _main(argv: list[str] | None = None) -> int:
         candidate_overlay=tarballs_dir is not None,
         jobs=args.jobs,
         planned_rows=selected,
+        setup_config=effective_setup,
     )
 
     harbor_bin = shutil.which(args.harbor_bin) or args.harbor_bin
@@ -1028,7 +1206,7 @@ def _main(argv: list[str] | None = None) -> int:
     if not shutil.which(harbor_bin) and fallback_harbor.is_file():
         harbor_bin = str(fallback_harbor)
 
-    preset = SETUP_PRESETS[args.setup]
+    preset = effective_setup
     total = len(selected)
     print_lock = threading.Lock()
     publish_lock = threading.Lock()
@@ -1041,7 +1219,8 @@ def _main(argv: list[str] | None = None) -> int:
 
     _log(
         f"hlb_runner: jobs_dir={jobs_dir} tasks={total} jobs={args.jobs} "
-        f"setup={args.setup} ({preset['route_model']}@{preset['effort']}) "
+        f"setup={args.setup} ({preset['route_model']}@{preset['effort']} "
+        f"window={preset['context_window']} max_out={preset['max_output_tokens']}) "
         f"upstream={args.upstream_alias} overlay={tarballs_dir is not None}"
     )
 
@@ -1092,6 +1271,12 @@ def _main(argv: list[str] | None = None) -> int:
         ]
         if args.upstream_alias and not args.install_only:
             cmd += ["--ak", f"upstream_alias={args.upstream_alias}"]
+        if args.context_window is not None:
+            cmd += ["--ak", f"context_window={args.context_window}"]
+        if args.max_output_tokens is not None:
+            cmd += ["--ak", f"max_output_tokens={args.max_output_tokens}"]
+        if args.input_modalities is not None:
+            cmd += ["--ak", f"input_modalities={args.input_modalities}"]
         if tarballs_dir is not None:
             cmd += ["--ak", f"candidate_tarballs_dir={tarballs_dir}"]
         if args.agent_timeout_multiplier is not None:
