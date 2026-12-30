@@ -234,17 +234,30 @@ const parseAuditFile = (auditPath: string): HlbAuditSummary | null => {
         trajectory_status?: string;
         flags?: Array<[string, string]>;
         info?: Array<{ id: string; detail?: string }>;
-        meter?: { chat_calls?: number; refused_calls?: number; compliance_violations?: number } | null;
+        meter?: {
+            calls?: number;
+            chat_calls?: number;
+            refused?: unknown[];
+            refused_calls?: number;
+            violations?: unknown[];
+            compliance_violations?: number;
+        } | null;
     }>(auditPath);
     if (raw === null) return null;
+    const refusedCount = Array.isArray(raw.meter?.refused)
+        ? raw.meter.refused.length
+        : Number(raw.meter?.refused_calls ?? 0);
+    const violationsCount = Array.isArray(raw.meter?.violations)
+        ? raw.meter.violations.length
+        : Number(raw.meter?.compliance_violations ?? 0);
     return {
         ok: Boolean(raw.ok),
         trajectoryStatus: String(raw.trajectory_status ?? "unknown"),
         flags: Array.isArray(raw.flags) ? raw.flags : [],
         info: Array.isArray(raw.info) ? raw.info : [],
-        chatCalls: Number(raw.meter?.chat_calls ?? 0),
-        refusedCalls: Number(raw.meter?.refused_calls ?? 0),
-        complianceViolations: Number(raw.meter?.compliance_violations ?? 0),
+        chatCalls: Number(raw.meter?.calls ?? raw.meter?.chat_calls ?? 0),
+        refusedCalls: refusedCount,
+        complianceViolations: violationsCount,
     };
 };
 
@@ -431,18 +444,37 @@ export const summarizeHlbCampaign = (
         .map((t) => t.friction?.turns?.modelTurns ?? (t.record!.turns > 0 ? t.record!.turns : null))
         .filter((n): n is number => n !== null);
     const providerReqs = startedTrials
-        .map((t) => t.accounting?.providerRequests ?? null)
+        .map((t) => t.accounting?.providerRequests ?? t.record?.usage?.accounting?.requests.length ?? null)
         .filter((n): n is number => n !== null);
     const cacheRatios = startedTrials
-        .map((t) => t.accounting?.cacheEffectiveness?.cacheReadTokenRatio ?? null)
+        .map((t) => {
+            if (t.accounting?.cacheEffectiveness?.cacheReadTokenRatio !== undefined) {
+                return t.accounting.cacheEffectiveness.cacheReadTokenRatio;
+            }
+            const inp = t.record?.usage?.accounting?.usage?.inputTokens;
+            const cr = t.record?.usage?.accounting?.usage?.inputTokenDetails?.cacheReadTokens;
+            return typeof inp === "number" && inp > 0 && typeof cr === "number" ? cr / inp : null;
+        })
         .filter((n): n is number => n !== null);
 
-    const totalProviderRequests = startedTrials.reduce((sum, t) => sum + (t.accounting?.providerRequests ?? 0), 0);
+    const totalProviderRequests = startedTrials.reduce(
+        (sum, t) => sum + (t.accounting?.providerRequests ?? t.record?.usage?.accounting?.requests.length ?? 0),
+        0,
+    );
     const totalRejectedEmissions = startedTrials.reduce((sum, t) => sum + (t.accounting?.rejectedEmissions ?? 0), 0);
 
-    const inputTokens = metricSum(startedTrials.map((t) => t.accounting?.usage?.inputTokens), startedTrials.length);
-    const outputTokens = metricSum(startedTrials.map((t) => t.accounting?.usage?.outputTokens), startedTrials.length);
-    const cacheReadTokens = metricSum(startedTrials.map((t) => t.accounting?.usage?.inputTokenDetails?.cacheReadTokens), startedTrials.length);
+    const inputTokens = metricSum(
+        startedTrials.map((t) => t.accounting?.usage?.inputTokens ?? t.record?.usage?.accounting?.usage?.inputTokens),
+        startedTrials.length,
+    );
+    const outputTokens = metricSum(
+        startedTrials.map((t) => t.accounting?.usage?.outputTokens ?? t.record?.usage?.accounting?.usage?.outputTokens),
+        startedTrials.length,
+    );
+    const cacheReadTokens = metricSum(
+        startedTrials.map((t) => t.accounting?.usage?.inputTokenDetails?.cacheReadTokens ?? t.record?.usage?.accounting?.usage?.inputTokenDetails?.cacheReadTokens),
+        startedTrials.length,
+    );
 
     const allTrialCosts = trials.map((t) => t.accounting?.costUsd ?? t.record?.usage?.accounting?.costUsd ?? null);
     const completeCostTrials = allTrialCosts.filter((c) => c !== null).length;
@@ -664,6 +696,7 @@ export const renderHlbReportMarkdown = (report: HlbCampaignReport): string => {
         `| Median Model Turns | ${report.telemetry.medianModelTurns.value ?? "n/a"} | ${report.telemetry.medianModelTurns.reported}/${report.telemetry.medianModelTurns.eligible} |`,
         `| Median Physical Provider Requests | ${report.telemetry.medianProviderRequests.value ?? "n/a"} (total: \`${report.telemetry.totalProviderRequests}\`, rejected emissions: \`${report.telemetry.totalRejectedEmissions}\`) | ${report.telemetry.medianProviderRequests.reported}/${report.telemetry.medianProviderRequests.eligible} |`,
         `| Median Cache Read Ratio | ${report.telemetry.medianCacheReadRatio.value === null ? "n/a" : `${(report.telemetry.medianCacheReadRatio.value * 100).toFixed(1)}%`} | ${report.telemetry.medianCacheReadRatio.reported}/${report.telemetry.medianCacheReadRatio.eligible} |`,
+        `| Gross Input / Output / Cache-Read Tokens | \`${report.telemetry.inputTokens.value ?? "incomplete"}\` / \`${report.telemetry.outputTokens.value ?? "incomplete"}\` / \`${report.telemetry.cacheReadTokens.value ?? "incomplete"}\` | ${report.telemetry.inputTokens.reported}/${report.telemetry.inputTokens.eligible} |`,
         `| Complete Campaign Cost (USD) | ${usd(report.telemetry.completeCostUsd)} | ${report.telemetry.completeCostTrials}/${tb.planned + ds.planned} complete trials |`,
         `| Known Spend Subtotal (USD) | ${usd(report.telemetry.knownCostUsd)} | settled requests |`,
         `| Cost per Solve (USD) | ${usd(report.telemetry.costPerSolveUsd)} | requires complete campaign cost |`,
