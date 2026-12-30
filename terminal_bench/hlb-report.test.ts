@@ -40,7 +40,7 @@ const writeTrialFixture = (
         trajectory_status: "valid",
         flags: [],
         info: [],
-        meter: { chat_calls: 4, refused_calls: 0, compliance_violations: 0 },
+        meter: { present: true, ok: true, calls: 4, refused: [], violations: [] },
     }));
     writeFileSync(join(trialDir, ".plurnk-bench-published"), `${runDir}\n`);
 
@@ -169,6 +169,7 @@ test("{§hf-lite-preflight} summarizeHlbCampaign computes macro vs micro solve r
         assert.ok(Math.abs((report.microSolveRatePlanned ?? 0) - 2 / 3) < 1e-9);
         assert.equal(report.audit.cleanTrials, 3);
         assert.equal(report.audit.validTrajectories, 3);
+        assert.equal(report.audit.totalChatCalls, 12);
         assert.equal(report.telemetry.completeCostUsd, "0.06");
         assert.equal(report.authoredProblemCensus.length, 1);
         assert.equal(report.authoredProblemCensus[0]?.key, "edit 400 https://problems.plurnk.xyz/parser/invalid-edit");
