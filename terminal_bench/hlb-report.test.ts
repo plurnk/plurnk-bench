@@ -307,6 +307,38 @@ test("{§hf-lite-preflight} {§accounting-cost-completeness} hlb_report computes
         assert.ok(clampedTok !== null);
         assert.equal(clampedTok.uncachedPromptTokens, 0);
 
+        // Check 0-own-step root trajectory with recursive FinalMetrics (https://repo.possumtech.com/plurnk/plurnk-service/issues/1857) never double-counts subagents
+        const zeroOwnRootPath = join(tmp, "zero-own-root.json");
+        writeFileSync(zeroOwnRootPath, JSON.stringify({
+            schema_version: "ATIF-v1.7",
+            steps: [{ step_id: 1, source: "system", message: "Delegated only." }],
+            final_metrics: {
+                total_prompt_tokens: 5_000,
+                total_cached_tokens: 4_000,
+                total_completion_tokens: 600,
+                extra: {
+                    subagent_count: 1,
+                    subagent_prompt_tokens: 5_000,
+                    subagent_cached_tokens: 4_000,
+                    subagent_completion_tokens: 600,
+                },
+            },
+            subagent_trajectories: [
+                {
+                    schema_version: "ATIF-v1.7",
+                    trajectory_id: "sub_1",
+                    steps: [{ step_id: 1, source: "agent", metrics: { prompt_tokens: 5_000, cached_tokens: 4_000, completion_tokens: 600 } }],
+                    final_metrics: { total_prompt_tokens: 5_000, total_cached_tokens: 4_000, total_completion_tokens: 600 },
+                },
+            ],
+        }));
+        const zeroOwnTok = parseAtifSettledTokens(zeroOwnRootPath);
+        assert.ok(zeroOwnTok !== null);
+        assert.equal(zeroOwnTok.promptTokens, 5_000);
+        assert.equal(zeroOwnTok.cachedTokens, 4_000);
+        assert.equal(zeroOwnTok.uncachedPromptTokens, 1_000);
+        assert.equal(zeroOwnTok.completionTokens, 600);
+
         const jobsDir = join(tmp, "jobs");
         const runsDir = join(tmp, "runs");
         mkdirSync(jobsDir, { recursive: true });

@@ -338,6 +338,15 @@ interface RawAtifFinalMetrics {
     readonly total_prompt_tokens?: number | null;
     readonly total_cached_tokens?: number | null;
     readonly total_completion_tokens?: number | null;
+    readonly extra?: {
+        readonly subagent_count?: number | null;
+        readonly own_prompt_tokens?: number | null;
+        readonly own_cached_tokens?: number | null;
+        readonly own_completion_tokens?: number | null;
+        readonly subagent_prompt_tokens?: number | null;
+        readonly subagent_cached_tokens?: number | null;
+        readonly subagent_completion_tokens?: number | null;
+    } | null;
 }
 
 interface RawAtifTrajectory {
@@ -405,6 +414,26 @@ const collectTrajectoryNodeTokens = (
         const fmPrompt = typeof fm.total_prompt_tokens === "number" && Number.isFinite(fm.total_prompt_tokens) ? Math.max(0, fm.total_prompt_tokens) : 0;
         const fmCached = typeof fm.total_cached_tokens === "number" && Number.isFinite(fm.total_cached_tokens) ? Math.max(0, fm.total_cached_tokens) : 0;
         const fmCompletion = typeof fm.total_completion_tokens === "number" && Number.isFinite(fm.total_completion_tokens) ? Math.max(0, fm.total_completion_tokens) : 0;
+        const fmExtra = fm.extra !== null && typeof fm.extra === "object" ? fm.extra : null;
+        const fmIncludesSubagents =
+            fmExtra !== null
+            && (
+                typeof fmExtra.subagent_count === "number"
+                || typeof fmExtra.subagent_prompt_tokens === "number"
+                || typeof fmExtra.subagent_cached_tokens === "number"
+                || typeof fmExtra.subagent_completion_tokens === "number"
+            );
+        if (fmIncludesSubagents) {
+            const ownPrompt = typeof fmExtra?.own_prompt_tokens === "number" && Number.isFinite(fmExtra.own_prompt_tokens) ? Math.max(0, fmExtra.own_prompt_tokens) : 0;
+            const ownCached = typeof fmExtra?.own_cached_tokens === "number" && Number.isFinite(fmExtra.own_cached_tokens) ? Math.max(0, fmExtra.own_cached_tokens) : 0;
+            const ownCompletion = typeof fmExtra?.own_completion_tokens === "number" && Number.isFinite(fmExtra.own_completion_tokens) ? Math.max(0, fmExtra.own_completion_tokens) : 0;
+            return {
+                prompt: sawChildMetrics ? ownPrompt + childPrompt : fmPrompt,
+                cached: sawChildMetrics ? ownCached + childCached : fmCached,
+                completion: sawChildMetrics ? ownCompletion + childCompletion : fmCompletion,
+                sawMetrics: true,
+            };
+        }
         return {
             prompt: fmPrompt + childPrompt,
             cached: fmCached + childCached,
