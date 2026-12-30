@@ -11,7 +11,6 @@ import {
     liveTest as test,
     liveWorkspace,
     ResourceState,
-    rpcCall,
 } from "@plurnk/plurnk-service/harness";
 
 test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§child-orientation} demo: discovered PERSONA.md activates an opt-in skill on a delegated child session and survives a forked branch session", async (t) => {
@@ -22,8 +21,10 @@ test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§chi
         await rm(optInSkillDir, { recursive: true, force: true });
     });
 
+    const auditKitFolder = join(optInSkillDir, "audit-kit");
+    await mkdir(auditKitFolder, { recursive: true });
     await writeFile(
-        join(optInSkillDir, "SKILL.md"),
+        join(auditKitFolder, "SKILL.md"),
         [
             "---",
             "name: audit-kit",
@@ -42,7 +43,7 @@ test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§chi
         [
             "---",
             "name: auditor",
-            "description: Security invariant auditor equipped with the audit-kit skill.",
+            "description: Security invariant configuration auditor.",
             "skills:",
             "  - audit-kit",
             "---",
@@ -59,23 +60,18 @@ test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§chi
     const s = await liveWorkspace({ name: `demo-personas-fork-${crypto.randomUUID()}`, projectRoot });
     let forkedSessionId = -1;
     try {
-        const addedSkill = await rpcCall(s.ws, 10, "workspace.skills.add", {
-            workspaceId: s.workspaceId,
+        await s.invokeWorkspaceAction("workspace.skills.add", {
             alias: "audit-kit",
-            source: optInSkillDir,
+            source: auditKitFolder,
             posture: "opt-in",
         });
-        assert.equal(addedSkill.error, undefined, `workspace.skills.add succeeded: ${JSON.stringify(addedSkill)}`);
-        const listedOptIn = await rpcCall(s.ws, 11, "workspace.skills.list", {
-            workspaceId: s.workspaceId,
+        const listedOptIn = await s.invokeWorkspaceAction("workspace.skills.list", {
             posture: "opt-in",
-        });
-        const optInDefs = ((listedOptIn.result as { data?: { definitions?: Array<{ alias: string; state: string; posture?: string }> } })?.data?.definitions)
-            ?? ((listedOptIn.result as { definitions?: Array<{ alias: string; state: string; posture?: string }> })?.definitions)
-            ?? [];
+        }) as { definitions?: Array<{ alias: string; state: string; posture?: string }> };
+        const optInDefs = listedOptIn.definitions ?? [];
         assert.ok(
             optInDefs.some((d) => d.alias === "audit-kit" && d.state === "disabled" && d.posture === "opt-in"),
-            `audit-kit starts unselected with opt-in posture in the workspace: ${JSON.stringify(listedOptIn.result)}`,
+            `audit-kit starts unselected with opt-in posture in the workspace: ${JSON.stringify(listedOptIn)}`,
         );
 
         const personas = await s.daemon.listPersonas({ workspaceId: s.workspaceId });
@@ -89,7 +85,7 @@ test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§chi
             2,
             {
                 prompt: [
-                    "1. Delegate a child session named `audit-base` using the `auditor` persona to read `service.conf` and report both settings.",
+                    "1. Without reading persona definitions or service.conf yourself, delegate a child session named `audit-base` using the `auditor` persona to read `service.conf` and report both settings.",
                     "2. Once `audit-base` replies, send a follow-up message to `session://audit-base` instructing it to fork a branch session named `audit-branch` that answers what `MAX_CONNECTIONS` doubled would be without rereading `service.conf`, and have `audit-base` report `audit-branch`'s answer back to you.",
                     "3. Report both `audit-base`'s initial reply (preserving its seal token) and `audit-branch`'s doubled value.",
                 ].join("\n"),
@@ -131,6 +127,13 @@ test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§chi
         assert.ok(forked, `forked branch session exists: ${JSON.stringify(sessions)}`);
         assert.equal(forked.persona, "auditor", "forked session inherited persona='auditor' from its source session");
         forkedSessionId = forked.id;
+        const listedAfter = await s.invokeWorkspaceAction("workspace.skills.list", {
+            posture: "opt-in",
+        }) as { definitions?: Array<{ alias: string; state: string; posture?: string }> };
+        assert.ok(
+            (listedAfter.definitions ?? []).some((d) => d.alias === "audit-kit" && d.state === "disabled" && d.posture === "opt-in"),
+            `audit-kit remains unselected at workspace scope after persona-scoped child activation: ${JSON.stringify(listedAfter)}`,
+        );
         assert.deepEqual(await ResourceState.check(s.db), []);
     } finally {
         await s.cleanup();
