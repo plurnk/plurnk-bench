@@ -372,7 +372,7 @@ if ! git -C "$PWD" rev-parse --show-toplevel >/dev/null 2>&1; then
     exit 1
   fi
   project_root=/
-  export PLURNK_MEMBERS_task="${{PWD#/}}/**" PLURNK_MEMBERS_ENABLED=1
+  export PLURNK_MEMBERS_task="${{PWD#/}}/**" PLURNK_MEMBERS_agents="${{PWD#/}}/**/AGENTS.md" PLURNK_MEMBERS_agents_local="${{PWD#/}}/**/AGENTS.local.md" PLURNK_MEMBERS_git_ENABLED=0 PLURNK_MEMBERS_ENABLED=1
 fi
 plurnk-service start > "$daemon_log" 2>&1 &
 daemon_pid=$!

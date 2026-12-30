@@ -573,6 +573,8 @@ class HlbCommunityAgentTests(unittest.TestCase):
             self.assertIn("npm ci --omit=dev --no-audit --no-fund", joined_cmds)
             self.assertIn("plurnk-plurnk-14.6.0.tgz", joined_cmds)
             self.assertIn("--share /logs/agent/trajectory.json", joined_cmds)
+            self.assertIn("/logs/agent/plurnk-client.pid", joined_cmds)
+            self.assertIn("kill -TERM \"$pid\"", joined_cmds)
             self.assertIn("service.js share /logs/agent/plurnk.db /logs/agent/trajectory.json --format=atif", joined_cmds)
 
 

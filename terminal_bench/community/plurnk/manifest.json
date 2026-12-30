@@ -57,15 +57,15 @@
       }
     }
   ],
-  "run": "root=\"$PWD\"; if ! git -C \"$PWD\" rev-parse --show-toplevel >/dev/null 2>&1 && [ \"$PWD\" != / ]; then root=/; export PLURNK_MEMBERS_task=\"${PWD#/}/**\" PLURNK_MEMBERS_ENABLED=1; fi; <install>/node/bin/node <install>/node_modules/@plurnk/plurnk/bin/plurnk.js --json --yolo --auto --env-file \"$HOME/.config/plurnk/.env\" --project-root \"$root\" --model \"hlb/<model>\" --effort \"<effort>\" --share <logs>/trajectory.json < <task_file> > <logs>/plurnk.json 2> <logs>/plurnk-stderr.txt",
+  "run": "root=\"$PWD\"; if ! git -C \"$PWD\" rev-parse --show-toplevel >/dev/null 2>&1 && [ \"$PWD\" != / ]; then root=/; export PLURNK_MEMBERS_task=\"${PWD#/}/**\" PLURNK_MEMBERS_agents=\"${PWD#/}/**/AGENTS.md\" PLURNK_MEMBERS_agents_local=\"${PWD#/}/**/AGENTS.local.md\" PLURNK_MEMBERS_git_ENABLED=0 PLURNK_MEMBERS_ENABLED=1; fi; <install>/node/bin/node <install>/node_modules/@plurnk/plurnk/bin/plurnk.js --json --yolo --auto --env-file \"$HOME/.config/plurnk/.env\" --project-root \"$root\" --model \"hlb/<model>\" --effort \"<effort>\" --share <logs>/trajectory.json < <task_file> > <logs>/plurnk.json 2> <logs>/plurnk-stderr.txt & pid=$!; printf '%s\\n' \"$pid\" > <logs>/plurnk-client.pid; wait \"$pid\"",
   "after_run": [
-    "if [ -s <logs>/plurnk.db ] && [ ! -s <logs>/trajectory.json ]; then rm -f <logs>/trajectory.json && <install>/node/bin/node <install>/node_modules/@plurnk/plurnk-service/dist/service.js share <logs>/plurnk.db <logs>/trajectory.json --format=atif >/dev/null 2>><logs>/plurnk-stderr.txt || true; fi"
+    "if [ -f <logs>/plurnk-client.pid ]; then pid=\"$(cat <logs>/plurnk-client.pid 2>/dev/null || true)\"; if [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; then kill -TERM \"$pid\" 2>/dev/null || true; i=0; while [ \"$i\" -lt 40 ] && kill -0 \"$pid\" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done; fi; rm -f <logs>/plurnk-client.pid; fi; if [ -s <logs>/plurnk.db ] && [ ! -s <logs>/trajectory.json ]; then rm -f <logs>/trajectory.json && <install>/node/bin/node <install>/node_modules/@plurnk/plurnk-service/dist/service.js share <logs>/plurnk.db <logs>/trajectory.json --format=atif >/dev/null 2>><logs>/plurnk-stderr.txt || true; fi"
   ],
   "trajectory": "atif",
   "notes": [
     "Requires Node.js >= 26 (v26.15.1 linux-x64 and linux-x64-musl digests from official https://nodejs.org/dist/v26.15.1/SHASUMS256.txt).",
     "Trajectory: writes native Harbor ATIF-v1.7 directly to <logs>/trajectory.json via --share on exit, with a zero-daemon offline SQLite WAL fallback in after_run if the container command is terminated externally.",
-    "Non-Git task directories below / (Terminal-Bench 2.1): sets --project-root / with PLURNK_MEMBERS_task=${PWD#/}/** so turn-0 file preview stays scoped to the working directory while tasks that edit /etc or /var remain addressable; Git repositories keep their own root."
+    "Non-Git task directories below / (Terminal-Bench 2.1): sets --project-root / with PLURNK_MEMBERS_task, PLURNK_MEMBERS_agents, and PLURNK_MEMBERS_agents_local scoped to ${PWD#/}/** (and PLURNK_MEMBERS_git_ENABLED=0) so turn-0 membership stays scoped to the working directory without crawling / while tasks that edit /etc or /var remain addressable; Git repositories keep their own root."
   ],
   "board": {
     "command": "plurnk --json --yolo --auto --model hlb/<model> --effort <effort> --share trajectory.json < <task_file>",

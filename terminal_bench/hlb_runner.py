@@ -200,6 +200,20 @@ def resolve_host_upstream_alias(alias: str, extra_env: dict[str, str] | None = N
         or merged.get(f"PLURNK_PROVIDERS_LLAMA_SERVER_{alias}") == "1"
         or merged.get("PLURNK_PROVIDERS_LLAMA_SERVER") == "1"
     )
+    if not is_llama_server and base_url.startswith(("http://127.0.0.1:", "http://localhost:")):
+        probe_base = base_url.rstrip("/")
+        models_url = f"{probe_base}/models" if probe_base.endswith("/v1") else f"{probe_base}/v1/models"
+        with contextlib.suppress(Exception):
+            import urllib.request
+
+            with urllib.request.urlopen(models_url, timeout=2.0) as resp:
+                probe_doc = json.loads(resp.read().decode("utf-8"))
+                data_list = probe_doc.get("data") if isinstance(probe_doc, dict) else None
+                if isinstance(data_list, list) and any(
+                    isinstance(item, dict) and item.get("owned_by") == "llamacpp"
+                    for item in data_list
+                ):
+                    is_llama_server = True
     return {
         "alias": alias,
         "provider_id": provider_id,
@@ -244,32 +258,186 @@ def _container_runtime_libs_snippet() -> str:
     )
 
 
-def _loopback_relay_start_command(target_host: str, target_port: int, listen_port: int = 8787) -> str:
-    """Start a zero-secret container loopback TCP relay `127.0.0.1:8787 -> target_host:target_port` on Node."""
-    js = (
-        'const net = require("node:net");'
-        f"const targetHost = {json.dumps(target_host)};"
-        f"const targetPort = {int(target_port)};"
-        f"const listenPort = {int(listen_port)};"
-        "const srv = net.createServer((client) => {"
-        "  const upstream = net.connect(targetPort, targetHost);"
-        "  client.on('error', () => upstream.destroy());"
-        "  upstream.on('error', () => client.destroy());"
-        "  client.pipe(upstream).pipe(client);"
-        "});"
-        "srv.listen(listenPort, '127.0.0.1');"
+_MUX_TUNNEL_JS = """
+const net = require("node:net");
+const mode = process.argv[2];
+const port = Number(process.argv[3]);
+const host = process.argv[4] || "127.0.0.1";
+const OPEN = 1, DATA = 2, END = 3, RST = 4, READY = 5;
+const conns = new Map();
+let nextId = 1;
+
+function sendFrame(id, op, payload) {
+  const body = payload || Buffer.alloc(0);
+  const hdr = Buffer.allocUnsafe(9);
+  hdr.writeUInt32BE(id >>> 0, 0);
+  hdr.writeUInt8(op, 4);
+  hdr.writeUInt32BE(body.length >>> 0, 5);
+  process.stdout.write(hdr);
+  if (body.length > 0) process.stdout.write(body);
+}
+
+function wireSocket(id, sock) {
+  conns.set(id, sock);
+  sock.setNoDelay(true);
+  sock.on("data", (chunk) => sendFrame(id, DATA, chunk));
+  sock.on("end", () => sendFrame(id, END));
+  sock.on("error", () => {
+    if (conns.delete(id)) sendFrame(id, RST);
+  });
+  sock.on("close", () => {
+    if (conns.delete(id)) sendFrame(id, RST);
+  });
+}
+
+let rx = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  rx = rx.length === 0 ? chunk : Buffer.concat([rx, chunk]);
+  while (rx.length >= 9) {
+    const id = rx.readUInt32BE(0);
+    const op = rx.readUInt8(4);
+    const len = rx.readUInt32BE(5);
+    if (rx.length < 9 + len) break;
+    const body = len > 0 ? Buffer.from(rx.subarray(9, 9 + len)) : Buffer.alloc(0);
+    rx = rx.subarray(9 + len);
+    if (op === READY) {
+      process.stderr.write("HLB_TUNNEL_READY\\n");
+    } else if (op === OPEN && mode === "connect") {
+      const sock = net.connect({ port, host, allowHalfOpen: true });
+      wireSocket(id, sock);
+    } else {
+      const sock = conns.get(id);
+      if (!sock) continue;
+      if (op === DATA) sock.write(body);
+      else if (op === END) sock.end();
+      else if (op === RST) {
+        conns.delete(id);
+        sock.destroy();
+      }
+    }
+  }
+});
+process.stdin.on("end", () => {
+  for (const sock of conns.values()) sock.destroy();
+  process.exit(0);
+});
+
+if (mode === "listen") {
+  const srv = net.createServer({ allowHalfOpen: true }, (client) => {
+    const id = nextId++;
+    sendFrame(id, OPEN);
+    wireSocket(id, client);
+  });
+  srv.listen(port, host, () => sendFrame(0, READY));
+}
+""".strip()
+
+
+class _StdioMeterTunnel:
+    """Zero-port full-duplex `docker exec -i` stdio tunnel (`container 127.0.0.1:8787 -> host 127.0.0.1:<port>`).
+
+    Bypasses host bridge firewall rules and air-gapped `no-network` Docker networks while keeping
+    `MeterShimServer` strictly bound to `127.0.0.1` on the host.
+    """
+
+    def __init__(self, container_id: str, host_port: int, listen_port: int = 8787) -> None:
+        self._container_id = container_id
+        self._host_port = int(host_port)
+        self._listen_port = int(listen_port)
+        self._container_proc: subprocess.Popen[bytes] | None = None
+        self._host_proc: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> _StdioMeterTunnel:
+        c2h_r, c2h_w = os.pipe()
+        h2c_r, h2c_w = os.pipe()
+        try:
+            self._container_proc = subprocess.Popen(
+                [
+                    "docker",
+                    "exec",
+                    "-i",
+                    self._container_id,
+                    "/opt/hlb/community/plurnk/node/bin/node",
+                    "/opt/hlb/meter-tunnel.js",
+                    "listen",
+                    str(self._listen_port),
+                    "127.0.0.1",
+                ],
+                stdin=h2c_r,
+                stdout=c2h_w,
+                stderr=subprocess.PIPE,
+            )
+            self._host_proc = subprocess.Popen(
+                [
+                    "node",
+                    "-e",
+                    _MUX_TUNNEL_JS,
+                    "_",
+                    "connect",
+                    str(self._host_port),
+                    "127.0.0.1",
+                ],
+                stdin=c2h_r,
+                stdout=h2c_w,
+                stderr=subprocess.PIPE,
+            )
+        finally:
+            for fd in (c2h_r, c2h_w, h2c_r, h2c_w):
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+        assert self._host_proc.stderr is not None
+        line = self._host_proc.stderr.readline().decode("utf-8", errors="replace").strip()
+        if line != "HLB_TUNNEL_READY":
+            c_err = (
+                self._container_proc.stderr.read().decode("utf-8", errors="replace")
+                if self._container_proc and self._container_proc.stderr
+                else ""
+            )
+            self.close()
+            raise RuntimeError(f"stdio meter tunnel failed to initialize (host={line!r}, container={c_err!r})")
+        return self
+
+    def close(self) -> None:
+        for proc in (self._host_proc, self._container_proc):
+            if proc is not None and proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    proc.terminate()
+        for proc in (self._host_proc, self._container_proc):
+            if proc is not None:
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=3)
+                if proc.poll() is None:
+                    with contextlib.suppress(OSError):
+                        proc.kill()
+        self._host_proc = None
+        self._container_proc = None
+
+
+async def _resolve_container_id(agent: BaseInstalledAgent, environment: BaseEnvironment) -> str:
+    marker = f"/opt/hlb/.cid-{secrets.token_hex(12)}"
+    res = await agent.exec_as_root(
+        environment,
+        command=f"mkdir -p /opt/hlb && : > {shlex.quote(marker)} && cat /etc/hostname",
     )
-    return (
-        "mkdir -p /opt/hlb && "
-        f"nohup /opt/hlb/community/plurnk/node/bin/node -e {shlex.quote(js)} "
-        ">/opt/hlb/meter-relay.log 2>&1 </dev/null & "
-        "echo $! >/opt/hlb/meter-relay.pid && "
-        f"for _ in $(seq 1 50); do "
-        f"  /opt/hlb/community/plurnk/node/bin/node -e "
-        f"\"const s=require('node:net').connect({int(listen_port)},'127.0.0.1',()=>{{s.end();process.exit(0)}});s.on('error',()=>process.exit(1));\" "
-        "  2>/dev/null && exit 0; sleep 0.1; "
-        "done; cat /opt/hlb/meter-relay.log >&2; exit 1"
-    )
+    hint = (res.stdout or "").strip().splitlines()
+    candidates: list[str] = []
+    if hint and hint[-1].strip():
+        candidates.append(hint[-1].strip())
+    ps = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, check=True)
+    for cid in ps.stdout.splitlines():
+        cid = cid.strip()
+        if cid and cid not in candidates:
+            candidates.append(cid)
+    for cid in candidates:
+        chk = subprocess.run(
+            ["docker", "exec", cid, "sh", "-c", 'test -f "$1" && rm -f "$1"', "_", marker],
+            capture_output=True,
+            check=False,
+        )
+        if chk.returncode == 0:
+            return cid
+    raise RuntimeError(f"could not locate live Docker container holding {marker}")
 
 
 class HlbCommunityAgent(BaseInstalledAgent):
@@ -425,6 +593,7 @@ class HlbCommunityAgent(BaseInstalledAgent):
                 upstream_api_key=resolved["upstream_api_key"],
                 effort=self._effort,
                 upstream_effort=upstream_effort,
+                is_llama_server=bool(resolved["is_llama_server"]),
                 context_window=self._limits["context_window"],
                 max_output_tokens=self._limits["max_output_tokens"],
                 input_modalities=tuple(self._limits["input_modalities"]),
@@ -454,15 +623,25 @@ class HlbCommunityAgent(BaseInstalledAgent):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         sandbox_key = self._get_env(hlb_manifest.SANDBOX_KEY_ENV) or f"hlb-sandbox-{secrets.token_hex(16)}"
         meter_cfg = self._build_meter_config(sandbox_key)
-        meter_server = MeterShimServer(meter_cfg, host="0.0.0.0", port=0).start() if meter_cfg else None
+        meter_server = MeterShimServer(meter_cfg, host="127.0.0.1", port=0).start() if meter_cfg else None
+        tunnel: _StdioMeterTunnel | None = None
 
         try:
             if meter_server is not None:
-                host_ip = _host_lan_ip()
-                await self.exec_as_root(
+                await self._upload_config_text(
                     environment,
-                    command=_loopback_relay_start_command(host_ip, meter_server.port, 8787),
+                    content=_MUX_TUNNEL_JS + "\n",
+                    remote_path="/opt/hlb/meter-tunnel.js",
+                    filename="meter-tunnel.js",
                 )
+                container_id = await _resolve_container_id(self, environment)
+                tunnel = _StdioMeterTunnel(container_id, meter_server.port, 8787).start()
+                health = await self.exec_as_root(
+                    environment,
+                    command="curl -fsS -m 5 http://127.0.0.1:8787/health >/dev/null",
+                )
+                if health.return_code != 0:
+                    raise RuntimeError(f"container loopback meter tunnel health check failed: {health.stderr}")
             env: dict[str, str] = {}
             for name, val in plan["env"].items():
                 if val == hlb_manifest.KEY:
@@ -493,11 +672,8 @@ class HlbCommunityAgent(BaseInstalledAgent):
         finally:
             if meter_server is not None:
                 meter_server.end_agent_phase()
-                with contextlib.suppress(Exception):
-                    await self.exec_as_root(
-                        environment,
-                        command="if [ -f /opt/hlb/meter-relay.pid ]; then kill $(cat /opt/hlb/meter-relay.pid) 2>/dev/null || true; fi",
-                    )
+                if tunnel is not None:
+                    tunnel.close()
                 meter_server.close()
 
     @override
@@ -600,6 +776,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate-tarballs-dir", type=Path, default=None, help="Pre-packed candidate *.tgz folder")
     parser.add_argument("--jobs-dir", type=Path, default=None, help="Harbor jobs output directory")
     parser.add_argument("--harbor-bin", default=os.environ.get("HARBOR_BIN", "harbor"))
+    parser.add_argument("--agent-timeout-multiplier", type=float, default=None, help="Optional Harbor --agent-timeout-multiplier override")
     parser.add_argument("--install-only", action="store_true", help="Run $0.00 container install verification without model inference")
     parser.add_argument("--preflight", action="store_true", help="Validate manifest, conformity, and task corpus paths without Docker/inference")
     args = parser.parse_args(argv)
@@ -699,6 +876,8 @@ def _main(argv: list[str] | None = None) -> int:
             cmd += ["--ak", f"upstream_alias={args.upstream_alias}"]
         if tarballs_dir is not None:
             cmd += ["--ak", f"candidate_tarballs_dir={tarballs_dir}"]
+        if args.agent_timeout_multiplier is not None:
+            cmd += ["--agent-timeout-multiplier", str(args.agent_timeout_multiplier)]
         if args.install_only:
             cmd.append("--install-only")
 

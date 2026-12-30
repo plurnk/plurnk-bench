@@ -67,6 +67,7 @@ class MeterShimConfig:
     upstream_api_key: str | None = None
     effort: str | None = None
     upstream_effort: str | None = None  # None = keep request/config effort; "omit" = strip before upstream
+    is_llama_server: bool = False
     context_window: int = 262_144
     max_output_tokens: int = 32_768
     input_modalities: tuple[str, ...] = ("text", "image")
@@ -485,6 +486,20 @@ class MeterShimServer:
                     upstream_payload.pop("reasoning_effort", None)
                 elif outer.config.upstream_effort:
                     upstream_payload["reasoning_effort"] = outer.config.upstream_effort
+                eff_to_send = upstream_payload.get("reasoning_effort")
+                if outer.config.is_llama_server and isinstance(eff_to_send, str) and eff_to_send:
+                    upstream_payload.pop("reasoning_effort", None)
+                    kw = dict(upstream_payload.get("chat_template_kwargs") or {})
+                    kw["enable_thinking"] = eff_to_send != "none"
+                    if eff_to_send != "none":
+                        kw["reasoning_effort"] = eff_to_send
+                    upstream_payload["chat_template_kwargs"] = kw
+                elif (
+                    "api.deepseek.com" in outer.config.upstream_base_url
+                    and isinstance(eff_to_send, str)
+                    and eff_to_send not in ("", "none", "off")
+                ):
+                    upstream_payload.setdefault("thinking", {"type": "enabled"})
                 if limit_asked is None and not outer.config.max_output_tokens >= outer.config.context_window:
                     upstream_payload["max_tokens"] = outer.config.max_output_tokens
 
@@ -561,7 +576,7 @@ class MeterShimServer:
                         last_finish: str | None = None
                         seen_finish: set[int] = set()
                         while True:
-                            line = resp.fp.readline()
+                            line = resp.readline()
                             if not line:
                                 break
                             out_line, chunk_usage, chunk_finish = _rewrite_sse_chunk_for_route(
