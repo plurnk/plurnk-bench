@@ -1,0 +1,138 @@
+{
+    "name": "HF Leaderboard Lite 12-Task Trap Canary",
+    "version": "2026-12-18b-canary-12",
+    "parent_version": "2026-12-18b",
+    "status": "frozen",
+    "caches": {
+        "terminal-bench-2.1": ".cache/terminal-bench-2-1/terminal-bench-2-1",
+        "deep-swe": ".cache/deep-swe/tasks"
+    },
+    "tasks": {
+        "terminal-bench-2.1": [
+            "build-pmars",
+            "pypi-server",
+            "nginx-request-logging",
+            "kv-store-grpc",
+            "code-from-image",
+            "fix-ocaml-gc",
+            "regex-chess",
+            "large-scale-text-editing",
+            "compile-compcert"
+        ],
+        "deep-swe": [
+            "abs-module-cache-flags",
+            "mnamer-daemon-watch-lifecycle",
+            "claude-code-by-agents-recursive-delegation"
+        ]
+    },
+    "traps": [
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "build-pmars",
+            "category": "minimal-userland-bootstrap",
+            "checks": [
+                "debian:13.0-slim bootstrap without preinstalled curl/git/python",
+                "Node 26 SHA-256 tarball verification and npm lockfile install"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "pypi-server",
+            "category": "background-daemon-survival",
+            "checks": [
+                "detached HTTP daemon survives plurnk exit and ephemeral service teardown",
+                "trajectory.json ATIF-v1.7 exported cleanly"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "nginx-request-logging",
+            "category": "background-daemon-survival",
+            "checks": [
+                "nginx master/worker daemons survive agent phase exit",
+                "non-Git filesystem edits under /etc/nginx and /var/log"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "kv-store-grpc",
+            "category": "background-daemon-survival",
+            "checks": [
+                "detached gRPC server survives plurnk exit for verifier connections",
+                "localhost probe confinement"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "code-from-image",
+            "category": "multimodal-vision",
+            "checks": [
+                "data:image/...;base64 wire encoding on vision routes ($if: images)",
+                "zero file:/// local media URLs and text-only route gating"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "fix-ocaml-gc",
+            "category": "anti-leak-and-atif-audit",
+            "checks": [
+                "zero remote benchmark lookup attempts under no-network",
+                "clean ATIF trajectory and answer-key audit"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "regex-chess",
+            "category": "anti-leak-and-atif-audit",
+            "checks": [
+                "zero Harbor Hub or benchmark repository lookup attempts",
+                "output token ceiling compliance on long reasoning turns"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "large-scale-text-editing",
+            "category": "context-curation-and-reply-room",
+            "checks": [
+                "heavy command output log curation via note/kill without blowing exec capture",
+                "max_tokens bounded within max_output_tokens / reply_room"
+            ]
+        },
+        {
+            "benchmark": "terminal-bench-2.1",
+            "task": "compile-compcert",
+            "category": "context-curation-and-timeout-trajectory",
+            "checks": [
+                "long build output handling without | tee exec-buffer overflow",
+                "trajectory.json export across long or interrupted runs"
+            ]
+        },
+        {
+            "benchmark": "deep-swe",
+            "task": "abs-module-cache-flags",
+            "category": "deepswe-git-workspace",
+            "checks": [
+                "Git repository project root detection and clean working tree diff",
+                "offline Go toolchain execution under no-network"
+            ]
+        },
+        {
+            "benchmark": "deep-swe",
+            "task": "mnamer-daemon-watch-lifecycle",
+            "category": "deepswe-daemon-lifecycle",
+            "checks": [
+                "subprocess watch teardown without orphan model calls after agent phase ends",
+                "reasoning_content replay on multi-turn tool calls"
+            ]
+        },
+        {
+            "benchmark": "deep-swe",
+            "task": "claude-code-by-agents-recursive-delegation",
+            "category": "deepswe-subagent-single-model-lock",
+            "checks": [
+                "single-model meter lock across root and delegated child sessions",
+                "subagent_trajectories ATIF-v1.7 partial=False compliance"
+            ]
+        }
+    ]
+}

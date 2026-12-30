@@ -176,7 +176,7 @@ class DriverContractTest(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc stdout", result.stdout)
+            self.assertIn("apk add --no-cache bash curl ca-certificates git tar libstdc++ libgcc libatomic stdout", result.stdout)
             self.assertEqual(
                 curl_log.read_text().splitlines(),
                 [

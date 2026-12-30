@@ -70,7 +70,6 @@
         "find-result-projection",
         "fs-namespace",
         "fs-write-surface",
-        "functionality-coordinator",
         "functionality-inspection",
         "functionality-model-projection",
         "host-path-layout",
