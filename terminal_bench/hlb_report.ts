@@ -107,6 +107,69 @@ export interface MetricWithCoverage {
     readonly eligible: number;
 }
 
+export interface AtifSettledTokens {
+    readonly promptTokens: number;
+    readonly cachedTokens: number;
+    readonly uncachedPromptTokens: number;
+    readonly completionTokens: number;
+    readonly cacheReadRatio: number | null;
+}
+
+export interface HlbBoardRateCard {
+    readonly setupName: "deepseek" | "glm" | "inkling";
+    readonly routeModel: string;
+    readonly provider: string;
+    readonly inputPer1M: number;
+    readonly cacheReadPer1M: number;
+    readonly outputPer1M: number;
+}
+
+export interface HlbBoardSliceCostSummary {
+    readonly plannedTrials: number;
+    readonly startedTrials: number;
+    readonly trajectoryTrials: number;
+    readonly passedTrials: number;
+    readonly complete: boolean;
+    readonly tokens: AtifSettledTokens | null;
+    readonly settledCostUsd: number | null;
+    readonly totalCostUsd: number | null;
+    readonly costPerTrialUsd: number | null;
+    readonly costPerPassUsd: number | null;
+}
+
+export interface HlbBoardPricingSummary {
+    readonly rateCard: HlbBoardRateCard | null;
+    readonly overall: HlbBoardSliceCostSummary;
+    readonly benchmarks: Readonly<Record<HlbBenchmarkId, HlbBoardSliceCostSummary>>;
+}
+
+export const HLB_BOARD_RATE_CARDS: readonly HlbBoardRateCard[] = [
+    {
+        setupName: "deepseek",
+        routeModel: "deepseek-ai/DeepSeek-V4.1-Flash",
+        provider: "coreweave",
+        inputPer1M: 0.13,
+        cacheReadPer1M: 0.002,
+        outputPer1M: 0.59,
+    },
+    {
+        setupName: "glm",
+        routeModel: "zai-org/GLM-5.3-Flash",
+        provider: "baseten",
+        inputPer1M: 0.15,
+        cacheReadPer1M: 0.03,
+        outputPer1M: 0.5,
+    },
+    {
+        setupName: "inkling",
+        routeModel: "thinkingmachines/Inkling-2-Mini@deepinfra",
+        provider: "deepinfra",
+        inputPer1M: 0.075,
+        cacheReadPer1M: 0.015,
+        outputPer1M: 0.3,
+    },
+];
+
 export interface HlbTrialObserved {
     readonly benchmark: HlbBenchmarkId;
     readonly task: string;
@@ -114,6 +177,7 @@ export interface HlbTrialObserved {
     readonly publishedRunDir: string | null;
     readonly record: BenchRecord | null;
     readonly audit: HlbAuditSummary | null;
+    readonly atifTokens: AtifSettledTokens | null;
     readonly accounting: AccountingSummary | null;
     readonly friction: Friction | null;
     readonly authoredProblemEntries: ReadonlyArray<DigestLogEntry & { readonly problem?: { readonly type?: string; readonly detail?: string } | null }>;
@@ -155,6 +219,7 @@ export interface HlbCampaignReport {
         readonly completeCostTrials: number;
         readonly costPerSolveUsd: number | null;
     };
+    readonly hlbBoard: HlbBoardPricingSummary;
     readonly friction: FrictionSummary;
     readonly authoredProblemCensus: readonly ProblemCensusRow[];
     readonly requiemShortlist: readonly RequiemCandidate[];
@@ -169,6 +234,8 @@ export interface HlbCampaignReport {
         readonly durationMs: number | null;
         readonly costUsd: string | null;
         readonly knownCostUsd: string | null;
+        readonly atifTokens: AtifSettledTokens | null;
+        readonly hlbBoardCostUsd: number | null;
         readonly auditOk: boolean | null;
         readonly trajectoryStatus: string | null;
         readonly authoredRefusals400: number;
@@ -261,6 +328,165 @@ const parseAuditFile = (auditPath: string): HlbAuditSummary | null => {
     };
 };
 
+interface RawAtifMetrics {
+    readonly prompt_tokens?: number | null;
+    readonly cached_tokens?: number | null;
+    readonly completion_tokens?: number | null;
+}
+
+interface RawAtifFinalMetrics {
+    readonly total_prompt_tokens?: number | null;
+    readonly total_cached_tokens?: number | null;
+    readonly total_completion_tokens?: number | null;
+}
+
+interface RawAtifTrajectory {
+    readonly steps?: ReadonlyArray<{ readonly metrics?: RawAtifMetrics | null }> | null;
+    readonly final_metrics?: RawAtifFinalMetrics | null;
+    readonly subagent_trajectories?: ReadonlyArray<RawAtifTrajectory> | null;
+}
+
+const collectTrajectoryNodeTokens = (
+    node: RawAtifTrajectory,
+): { readonly prompt: number; readonly cached: number; readonly completion: number; readonly sawMetrics: boolean } => {
+    let stepPrompt = 0;
+    let stepCached = 0;
+    let stepCompletion = 0;
+    let sawStepMetrics = false;
+
+    for (const step of node.steps ?? []) {
+        const m = step?.metrics;
+        if (m === null || m === undefined || typeof m !== "object") continue;
+        if (
+            typeof m.prompt_tokens === "number"
+            || typeof m.cached_tokens === "number"
+            || typeof m.completion_tokens === "number"
+        ) {
+            sawStepMetrics = true;
+            stepPrompt += typeof m.prompt_tokens === "number" && Number.isFinite(m.prompt_tokens) ? Math.max(0, m.prompt_tokens) : 0;
+            stepCached += typeof m.cached_tokens === "number" && Number.isFinite(m.cached_tokens) ? Math.max(0, m.cached_tokens) : 0;
+            stepCompletion += typeof m.completion_tokens === "number" && Number.isFinite(m.completion_tokens) ? Math.max(0, m.completion_tokens) : 0;
+        }
+    }
+
+    let childPrompt = 0;
+    let childCached = 0;
+    let childCompletion = 0;
+    let sawChildMetrics = false;
+    for (const sub of node.subagent_trajectories ?? []) {
+        if (sub === null || sub === undefined || typeof sub !== "object") continue;
+        const child = collectTrajectoryNodeTokens(sub);
+        if (child.sawMetrics) sawChildMetrics = true;
+        childPrompt += child.prompt;
+        childCached += child.cached;
+        childCompletion += child.completion;
+    }
+
+    if (sawStepMetrics) {
+        return {
+            prompt: stepPrompt + childPrompt,
+            cached: stepCached + childCached,
+            completion: stepCompletion + childCompletion,
+            sawMetrics: true,
+        };
+    }
+
+    const fm = node.final_metrics;
+    if (
+        fm !== null
+        && fm !== undefined
+        && typeof fm === "object"
+        && (
+            typeof fm.total_prompt_tokens === "number"
+            || typeof fm.total_cached_tokens === "number"
+            || typeof fm.total_completion_tokens === "number"
+        )
+    ) {
+        const fmPrompt = typeof fm.total_prompt_tokens === "number" && Number.isFinite(fm.total_prompt_tokens) ? Math.max(0, fm.total_prompt_tokens) : 0;
+        const fmCached = typeof fm.total_cached_tokens === "number" && Number.isFinite(fm.total_cached_tokens) ? Math.max(0, fm.total_cached_tokens) : 0;
+        const fmCompletion = typeof fm.total_completion_tokens === "number" && Number.isFinite(fm.total_completion_tokens) ? Math.max(0, fm.total_completion_tokens) : 0;
+        return {
+            prompt: fmPrompt + childPrompt,
+            cached: fmCached + childCached,
+            completion: fmCompletion + childCompletion,
+            sawMetrics: true,
+        };
+    }
+
+    return {
+        prompt: childPrompt,
+        cached: childCached,
+        completion: childCompletion,
+        sawMetrics: sawChildMetrics,
+    };
+};
+
+export const parseAtifSettledTokens = (trajectoryPath: string): AtifSettledTokens | null => {
+    if (!existsSync(trajectoryPath) || statSync(trajectoryPath).size === 0) return null;
+    try {
+        const parsed = JSON.parse(readFileSync(trajectoryPath, "utf8")) as unknown;
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const totals = collectTrajectoryNodeTokens(parsed as RawAtifTrajectory);
+        const promptTokens = totals.prompt;
+        const cachedTokens = totals.cached;
+        const uncachedPromptTokens = Math.max(0, promptTokens - cachedTokens);
+        const completionTokens = totals.completion;
+        return {
+            promptTokens,
+            cachedTokens,
+            uncachedPromptTokens,
+            completionTokens,
+            cacheReadRatio: promptTokens > 0 ? cachedTokens / promptTokens : null,
+        };
+    } catch {
+        return null;
+    }
+};
+
+const canonicalRouteBase = (raw: string): string =>
+    raw.trim().replace(/^hlb\//i, "").split(/[@:]/, 1)[0]!.toLowerCase();
+
+export const resolveHlbBoardRateCard = (
+    provenance: HlbCampaignProvenance,
+    trials: readonly HlbTrialObserved[] = [],
+): HlbBoardRateCard | null => {
+    const setupRoute = typeof (provenance.setup as { route_model?: unknown } | undefined)?.route_model === "string"
+        ? String((provenance.setup as { route_model: string }).route_model)
+        : null;
+    if (setupRoute !== null && setupRoute.trim().length > 0) {
+        const target = canonicalRouteBase(setupRoute);
+        const byRoute = HLB_BOARD_RATE_CARDS.find((card) => canonicalRouteBase(card.routeModel) === target);
+        if (byRoute !== undefined) return byRoute;
+    }
+    if (typeof provenance.setupName === "string" && provenance.setupName.trim().length > 0) {
+        const folded = provenance.setupName.trim().toLowerCase();
+        const bySetup = HLB_BOARD_RATE_CARDS.find(
+            (card) => card.setupName === folded || canonicalRouteBase(card.routeModel) === canonicalRouteBase(folded),
+        );
+        if (bySetup !== undefined) return bySetup;
+    }
+    const observedModels = [
+        ...new Set(
+            trials
+                .map((t) => t.record?.model)
+                .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+                .map(canonicalRouteBase),
+        ),
+    ];
+    if (observedModels.length === 1) {
+        const byObserved = HLB_BOARD_RATE_CARDS.find((card) => canonicalRouteBase(card.routeModel) === observedModels[0]);
+        if (byObserved !== undefined) return byObserved;
+    }
+    return null;
+};
+
+export const priceAtifTokensUsd = (tokens: AtifSettledTokens, rateCard: HlbBoardRateCard): number =>
+    (
+        tokens.uncachedPromptTokens * rateCard.inputPer1M
+        + tokens.cachedTokens * rateCard.cacheReadPer1M
+        + tokens.completionTokens * rateCard.outputPer1M
+    ) / 1_000_000;
+
 export const inspectHlbTaskTrial = (jobsDir: string, planned: PlannedHlbTask): HlbTrialObserved => {
     const taskJobsDir = join(jobsDir, planned.task);
     const trialDir = findLatestTrialDirForTask(taskJobsDir);
@@ -272,6 +498,7 @@ export const inspectHlbTaskTrial = (jobsDir: string, planned: PlannedHlbTask): H
             publishedRunDir: null,
             record: null,
             audit: null,
+            atifTokens: null,
             accounting: null,
             friction: null,
             authoredProblemEntries: [],
@@ -286,6 +513,12 @@ export const inspectHlbTaskTrial = (jobsDir: string, planned: PlannedHlbTask): H
         ?? readTrialDir(trialDir, { harness: "hlb-lite" });
 
     const audit = parseAuditFile(join(trialDir, "agent", "hlb-audit.json"));
+    const trajectoryPath = existsSync(join(trialDir, "agent", "trajectory.json"))
+        ? join(trialDir, "agent", "trajectory.json")
+        : (publishedRunDir && existsSync(join(publishedRunDir, "trajectory.json"))
+            ? join(publishedRunDir, "trajectory.json")
+            : join(trialDir, "agent", "trajectory.json"));
+    const atifTokens = parseAtifSettledTokens(trajectoryPath);
 
     const digestJsonPath = publishedRunDir && existsSync(join(publishedRunDir, "digest", "digest.json"))
         ? join(publishedRunDir, "digest", "digest.json")
@@ -316,9 +549,56 @@ export const inspectHlbTaskTrial = (jobsDir: string, planned: PlannedHlbTask): H
         publishedRunDir,
         record,
         audit,
+        atifTokens,
         accounting,
         friction,
         authoredProblemEntries,
+    };
+};
+
+const summarizeBoardSlice = (
+    sliceTrials: readonly HlbTrialObserved[],
+    rateCard: HlbBoardRateCard | null,
+): HlbBoardSliceCostSummary => {
+    const plannedTrials = sliceTrials.length;
+    const startedTrials = sliceTrials.filter((t) => t.record !== null).length;
+    const passedTrials = sliceTrials.filter((t) => t.record?.outcome === "pass").length;
+    const trajectories = sliceTrials.map((t) => t.atifTokens).filter((tok): tok is AtifSettledTokens => tok !== null);
+    const trajectoryTrials = trajectories.length;
+    const complete = plannedTrials > 0 && trajectoryTrials === plannedTrials;
+
+    const tokens: AtifSettledTokens | null = trajectoryTrials === 0
+        ? null
+        : (() => {
+            const promptTokens = trajectories.reduce((sum, tok) => sum + tok.promptTokens, 0);
+            const cachedTokens = trajectories.reduce((sum, tok) => sum + tok.cachedTokens, 0);
+            const uncachedPromptTokens = trajectories.reduce((sum, tok) => sum + tok.uncachedPromptTokens, 0);
+            const completionTokens = trajectories.reduce((sum, tok) => sum + tok.completionTokens, 0);
+            return {
+                promptTokens,
+                cachedTokens,
+                uncachedPromptTokens,
+                completionTokens,
+                cacheReadRatio: promptTokens > 0 ? cachedTokens / promptTokens : null,
+            };
+        })();
+
+    const settledCostUsd = rateCard !== null && tokens !== null ? priceAtifTokensUsd(tokens, rateCard) : null;
+    const totalCostUsd = complete ? settledCostUsd : null;
+    const costPerTrialUsd = complete && totalCostUsd !== null ? totalCostUsd / plannedTrials : null;
+    const costPerPassUsd = complete && totalCostUsd !== null && passedTrials > 0 ? totalCostUsd / passedTrials : null;
+
+    return {
+        plannedTrials,
+        startedTrials,
+        trajectoryTrials,
+        passedTrials,
+        complete,
+        tokens,
+        settledCostUsd,
+        totalCostUsd,
+        costPerTrialUsd,
+        costPerPassUsd,
     };
 };
 
@@ -571,9 +851,22 @@ export const summarizeHlbCampaign = (
         || a.task.localeCompare(b.task),
     );
 
+    const rateCard = resolveHlbBoardRateCard(provenance, trials);
+    const hlbBoard: HlbBoardPricingSummary = {
+        rateCard,
+        overall: summarizeBoardSlice(trials, rateCard),
+        benchmarks: {
+            "terminal-bench-2.1": summarizeBoardSlice(tbTrials, rateCard),
+            "deep-swe": summarizeBoardSlice(dsTrials, rateCard),
+        },
+    };
+
     const taskRows = trials.map((item) => {
         const runDirName = item.publishedRunDir ? basename(item.publishedRunDir) : null;
         const authoredRefusals400 = item.authoredProblemEntries.filter((e) => e.status_rx === 400).length;
+        const hlbBoardCostUsd = rateCard !== null && item.atifTokens !== null
+            ? priceAtifTokensUsd(item.atifTokens, rateCard)
+            : null;
         return {
             benchmark: item.benchmark,
             task: item.task,
@@ -585,6 +878,8 @@ export const summarizeHlbCampaign = (
             durationMs: item.record?.durationMs ?? null,
             costUsd: item.accounting?.costUsd ?? item.record?.usage?.accounting?.costUsd ?? null,
             knownCostUsd: item.accounting?.knownCostUsd ?? item.record?.usage?.accounting?.knownCostUsd ?? null,
+            atifTokens: item.atifTokens,
+            hlbBoardCostUsd,
             auditOk: item.audit?.ok ?? null,
             trajectoryStatus: item.audit?.trajectoryStatus ?? null,
             authoredRefusals400,
@@ -635,6 +930,7 @@ export const summarizeHlbCampaign = (
             completeCostTrials,
             costPerSolveUsd,
         },
+        hlbBoard,
         friction: frictionSummary,
         authoredProblemCensus,
         requiemShortlist,
@@ -643,10 +939,41 @@ export const summarizeHlbCampaign = (
 };
 
 const pct = (value: number | null): string => value === null ? "n/a" : `${(value * 100).toFixed(2)}%`;
+const fmtInt = (value: number | null): string => value === null ? "incomplete" : value.toLocaleString("en-US");
 const usd = (value: string | number | null): string => {
     if (value === null) return "incomplete";
     const num = typeof value === "number" ? value : Number(value);
     return Number.isFinite(num) ? `$${num.toFixed(4)}` : String(value);
+};
+
+const renderBoardSliceRow = (
+    label: string,
+    slice: HlbBoardSliceCostSummary,
+    hasRateCard: boolean,
+): string => {
+    const tok = slice.tokens;
+    const cachedCell = tok === null
+        ? "`incomplete`"
+        : `\`${fmtInt(tok.cachedTokens)}\`${tok.cacheReadRatio === null ? "" : ` (${(tok.cacheReadRatio * 100).toFixed(1)}%)`}`;
+    const totalCell = !hasRateCard
+        ? "n/a"
+        : slice.totalCostUsd !== null
+            ? `**$${slice.totalCostUsd.toFixed(2)}** (\`$${slice.totalCostUsd.toFixed(4)}\`)`
+            : slice.settledCostUsd !== null
+                ? `incomplete (settled: \`$${slice.settledCostUsd.toFixed(4)}\`)`
+                : "incomplete";
+    const perTrialCell = !hasRateCard
+        ? "n/a"
+        : slice.costPerTrialUsd !== null
+            ? `**$${slice.costPerTrialUsd.toFixed(4)}**`
+            : "incomplete";
+    const perPassCell = !hasRateCard
+        ? "n/a"
+        : slice.costPerPassUsd !== null
+            ? `**$${slice.costPerPassUsd.toFixed(4)}**`
+            : (slice.complete && slice.passedTrials === 0 ? "n/a (0 passes)" : "incomplete");
+
+    return `| ${label} | \`${slice.trajectoryTrials} / ${slice.plannedTrials}\` | \`${tok ? fmtInt(tok.promptTokens) : "incomplete"}\` | ${cachedCell} | \`${tok ? fmtInt(tok.uncachedPromptTokens) : "incomplete"}\` | \`${tok ? fmtInt(tok.completionTokens) : "incomplete"}\` | ${totalCell} | ${perTrialCell} | ${perPassCell} |`;
 };
 
 export const renderHlbReportMarkdown = (report: HlbCampaignReport): string => {
@@ -687,6 +1014,25 @@ export const renderHlbReportMarkdown = (report: HlbCampaignReport): string => {
         `| Valid Non-Partial \`ATIF-v1.7\` Trajectories | \`${report.audit.validTrajectories}\` (partial: \`${report.audit.partialTrajectories}\`, invalid/missing: \`${report.audit.invalidOrMissingTrajectories}\`) |`,
         `| Anti-Leak / Audit Flagged Trials | \`${report.audit.flaggedTrials.length}\` |`,
         `| Meter Proxy Chat Calls | \`${report.audit.totalChatCalls}\` (refusals: \`${report.audit.totalRefusedCalls}\`, wire violations: \`${report.audit.totalComplianceViolations}\`) |`,
+        "",
+        "## Official HLB Board-Rate Cost & Settled ATIF Token Projection",
+        "",
+        report.hlbBoard.rateCard !== null
+            ? `- Rate card (\`${report.hlbBoard.rateCard.routeModel}\`, \`${report.hlbBoard.rateCard.provider}\`): \`$${report.hlbBoard.rateCard.inputPer1M}\` uncached input / \`$${report.hlbBoard.rateCard.cacheReadPer1M}\` cache read / \`$${report.hlbBoard.rateCard.outputPer1M}\` output per 1M tokens (\`uncached = max(0, prompt_tokens - cached_tokens)\` across root + subagent \`ATIF-v1.7\` trajectories).`
+            : "- Rate card: unmapped route model (reporting settled recursive `ATIF-v1.7` token totals only).",
+        "",
+        "| Slice | Trajectories | Prompt Tokens | Cached Tokens (Hit %) | Uncached Input | Output Tokens | Total Board Cost | Cost / Trial | Cost / Pass |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ...(
+            report.hlbBoard.benchmarks["terminal-bench-2.1"].plannedTrials > 0
+            && report.hlbBoard.benchmarks["deep-swe"].plannedTrials > 0
+                ? [
+                    renderBoardSliceRow("**Terminal-Bench 2.1**", report.hlbBoard.benchmarks["terminal-bench-2.1"], report.hlbBoard.rateCard !== null),
+                    renderBoardSliceRow("**DeepSWE v1.1**", report.hlbBoard.benchmarks["deep-swe"], report.hlbBoard.rateCard !== null),
+                ]
+                : []
+        ),
+        renderBoardSliceRow("**Overall Campaign**", report.hlbBoard.overall, report.hlbBoard.rateCard !== null),
         "",
         "## Rollout & Accounting Telemetry",
         "",

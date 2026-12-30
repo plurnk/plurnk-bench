@@ -182,7 +182,7 @@
       "source": "https://github.com/plurnk/plurnk/blob/v14.6.0/SPEC.md"
     },
     "loop": {
-      "limits": "runs until the session concludes with done (up to Plurnk's shipped 256-turn session ceiling)",
+      "limits": "runs until the session concludes with done (uncapped turn count by default: PLURNK_SERVICE_MAX_TURNS=-1, bounded by the sandbox wall-clock timeout)",
       "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-core/.env.defaults (PLURNK_SERVICE_MAX_TURNS)"
     }
   }

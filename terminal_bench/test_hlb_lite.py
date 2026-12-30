@@ -15,16 +15,15 @@ import threading
 import unittest
 from typing import Any
 
-from terminal_bench import hlb_atif_audit, hlb_manifest
+from terminal_bench import hlb_atif_audit, hlb_manifest, hlb_runner
 from terminal_bench.meter_shim import MeterShimConfig, MeterShimServer
 
-try:
+if hlb_runner.HAS_HARBOR:
     from harbor.agents.capabilities import AgentCapabilities
     from harbor.models.agent.context import AgentContext
     from terminal_bench.hlb_runner import HlbCommunityAgent
-
     HAS_HARBOR = True
-except ModuleNotFoundError:
+else:
     HAS_HARBOR = False
 
 
@@ -137,7 +136,7 @@ class HlbManifestTests(unittest.TestCase):
             "zai-org/GLM-5.3-Flash",
             "low",
             {
-                "context_window": 202_752,
+                "context_window": 1_048_576,
                 "max_output_tokens": 131_072,
                 "strict_window": False,
                 "input_modalities": ["text", "image"],
@@ -483,6 +482,107 @@ class HlbAtifAuditTests(unittest.TestCase):
             self.assertIn("lookup.benchmark_copy_requested", flag_ids)
 
 
+class HlbRunnerPresetAndClampingTests(unittest.TestCase):
+    def test_setup_presets_align_with_hlb_models_json_1m_windows(self) -> None:
+        presets = hlb_runner.SETUP_PRESETS
+        self.assertEqual(
+            presets["deepseek"],
+            {
+                "name": "DeepSeek low",
+                "route_model": "deepseek-ai/DeepSeek-V4.1-Flash",
+                "effort": "low",
+                "context_window": 1_048_576,
+                "max_output_tokens": 393_216,
+                "strict_window": False,
+                "input_modalities": ["text", "image"],
+            },
+        )
+        self.assertEqual(
+            presets["glm"],
+            {
+                "name": "GLM low",
+                "route_model": "zai-org/GLM-5.3-Flash",
+                "effort": "low",
+                "context_window": 1_048_576,
+                "max_output_tokens": 131_072,
+                "strict_window": False,
+                "input_modalities": ["text", "image"],
+            },
+        )
+        self.assertEqual(
+            presets["inkling"],
+            {
+                "name": "Inkling 2 Mini (DeepInfra) max",
+                "route_model": "thinkingmachines/Inkling-2-Mini@deepinfra",
+                "effort": "max",
+                "context_window": 1_048_576,
+                "max_output_tokens": 943_718,
+                "strict_window": False,
+                "input_modalities": ["text", "image"],
+            },
+        )
+
+    def test_resolve_setup_limits_clamps_to_plurnk_models_catalog_and_cli_overrides(self) -> None:
+        # 1. deepseek/deepseek-flash in @plurnk/plurnk-models already matches 1,048,576 / 393,216
+        flash_upstream = hlb_runner.resolve_host_upstream_alias(
+            "flash_alias",
+            extra_env={"PLURNK_MODEL_flash_alias": "deepseek/deepseek-flash"},
+        )
+        self.assertEqual(flash_upstream["catalog_context_window"], 1_048_576)
+        self.assertEqual(flash_upstream["catalog_max_output_tokens"], 393_216)
+
+        ds_limits = hlb_runner.resolve_setup_limits("deepseek", upstream_resolved=flash_upstream)
+        self.assertEqual(ds_limits["context_window"], 1_048_576)
+        self.assertEqual(ds_limits["max_output_tokens"], 393_216)
+        self.assertEqual(ds_limits["input_modalities"], ["text", "image"])
+
+        # Rehearsing inkling (943,718 max_output_tokens) against deepseek-flash clamps max_output_tokens to 393,216
+        inkling_on_flash = hlb_runner.resolve_setup_limits("inkling", upstream_resolved=flash_upstream)
+        self.assertEqual(inkling_on_flash["context_window"], 1_048_576)
+        self.assertEqual(inkling_on_flash["max_output_tokens"], 393_216)
+
+        # 2. Smaller @plurnk/plurnk-models catalog entry (openai/gpt-4o-mini: 128,000 / 16,384) clamps both
+        small_upstream = hlb_runner.resolve_host_upstream_alias(
+            "small_alias",
+            extra_env={"PLURNK_MODEL_small_alias": "openai/gpt-4o-mini"},
+        )
+        self.assertEqual(small_upstream["catalog_context_window"], 128_000)
+        self.assertEqual(small_upstream["catalog_max_output_tokens"], 16_384)
+        clamped_small = hlb_runner.resolve_setup_limits("deepseek", upstream_resolved=small_upstream)
+        self.assertEqual(clamped_small["context_window"], 128_000)
+        self.assertEqual(clamped_small["max_output_tokens"], 16_384)
+
+        # 3. Uncataloged local proxy endpoint defaults to full 1M preset, or clamps to per-alias / explicit CLI overrides
+        local_upstream = hlb_runner.resolve_host_upstream_alias(
+            "local_proxy",
+            extra_env={
+                "PLURNK_MODEL_local_proxy": "openai/custom-local-gguf",
+                "PLURNK_BASEURL_local_proxy": "http://127.0.0.1:19999/v1",
+            },
+        )
+        self.assertIsNone(local_upstream["catalog_context_window"])
+        self.assertIsNone(local_upstream["catalog_max_output_tokens"])
+        default_local = hlb_runner.resolve_setup_limits("glm", upstream_resolved=local_upstream)
+        self.assertEqual(default_local["context_window"], 1_048_576)
+        self.assertEqual(default_local["max_output_tokens"], 131_072)
+
+        cli_clamped = hlb_runner.resolve_setup_limits(
+            "deepseek",
+            context_window=65_536,
+            max_output_tokens=16_384,
+            input_modalities="text",
+            upstream_resolved=local_upstream,
+        )
+        self.assertEqual(cli_clamped["context_window"], 65_536)
+        self.assertEqual(cli_clamped["max_output_tokens"], 16_384)
+        self.assertEqual(cli_clamped["input_modalities"], ["text"])
+
+        # Explicit context_window smaller than preset max_output_tokens also bounds max_output_tokens
+        window_bounded = hlb_runner.resolve_setup_limits("inkling", context_window=65_536)
+        self.assertEqual(window_bounded["context_window"], 65_536)
+        self.assertEqual(window_bounded["max_output_tokens"], 65_536)
+
+
 @unittest.skipUnless(HAS_HARBOR, "requires Harbor Python environment")
 class HlbCommunityAgentTests(unittest.TestCase):
     def test_declarative_agent_capabilities_and_context_population(self) -> None:
@@ -497,8 +597,32 @@ class HlbCommunityAgentTests(unittest.TestCase):
             )
             self.assertEqual(agent.plan["values"]["model"], "thinkingmachines/Inkling-2-Mini@deepinfra")
             self.assertEqual(agent.plan["values"]["effort"], "max")
-            self.assertFalse(agent.plan["values"]["images"])
+            self.assertEqual(agent.plan["values"]["context_window"], 1_048_576)
+            self.assertEqual(agent.plan["values"]["max_output_tokens"], 943_718)
+            self.assertTrue(agent.plan["values"]["images"])
             self.assertIn("plurnk.js --version", agent.get_version_command() or "")
+
+            text_only_agent = HlbCommunityAgent(
+                logs_dir=logs_dir,
+                setup="inkling",
+                input_modalities="text",
+            )
+            self.assertFalse(text_only_agent.plan["values"]["images"])
+
+            # Verify upstream_alias catalog clamping applies identically to rendered plan and MeterShimConfig
+            clamped_agent = HlbCommunityAgent(
+                logs_dir=logs_dir,
+                setup="deepseek",
+                upstream_alias="small_alias",
+                extra_env={"PLURNK_MODEL_small_alias": "openai/gpt-4o-mini"},
+            )
+            self.assertEqual(clamped_agent.plan["values"]["context_window"], 128_000)
+            self.assertEqual(clamped_agent.plan["values"]["max_output_tokens"], 16_384)
+            meter_cfg = clamped_agent._build_meter_config("sandbox-dummy")
+            self.assertIsNotNone(meter_cfg)
+            assert meter_cfg is not None
+            self.assertEqual(meter_cfg.context_window, 128_000)
+            self.assertEqual(meter_cfg.max_output_tokens, 16_384)
 
             trace = _valid_atif_dict(partial=False, sub_partial=False)
             (logs_dir / "trajectory.json").write_text(json.dumps(trace), encoding="utf-8")
