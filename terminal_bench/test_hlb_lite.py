@@ -577,6 +577,47 @@ class HlbCommunityAgentTests(unittest.TestCase):
             self.assertIn("kill -TERM \"$pid\"", joined_cmds)
             self.assertIn("service.js share /logs/agent/plurnk.db /logs/agent/trajectory.json --format=atif", joined_cmds)
 
+    def test_find_latest_and_is_scored_trial_dir_for_resume(self) -> None:
+        from terminal_bench.hlb_runner import find_latest_trial_dir, is_scored_trial_dir, write_campaign_provenance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs_dir = Path(tmp)
+            task_jobs = jobs_dir / "pypi-server"
+            incomplete = task_jobs / "2026-12-30__01-00-00" / "pypi-server__aaa"
+            incomplete.mkdir(parents=True)
+            (incomplete / "result.json").write_text(
+                json.dumps({"trial_name": "pypi-server__aaa", "finished_at": None}),
+                encoding="utf-8",
+            )
+            self.assertEqual(find_latest_trial_dir(task_jobs), incomplete)
+            self.assertFalse(is_scored_trial_dir(incomplete))
+
+            scored = task_jobs / "2026-12-30__02-00-00" / "pypi-server__bbb"
+            (scored / "verifier").mkdir(parents=True)
+            (scored / "result.json").write_text(
+                json.dumps({"trial_name": "pypi-server__bbb", "finished_at": "2026-12-30T02:05:00Z"}),
+                encoding="utf-8",
+            )
+            (scored / "verifier" / "reward.txt").write_text("1.0\n", encoding="utf-8")
+            self.assertEqual(find_latest_trial_dir(task_jobs), scored)
+            self.assertTrue(is_scored_trial_dir(scored))
+
+            camp = write_campaign_provenance(
+                jobs_dir,
+                corpus="canary-12",
+                corpus_version="2026-12-18b",
+                setup_name="deepseek",
+                upstream_alias="deepdumb",
+                manifest_version="14.6.0",
+                candidate_overlay=False,
+                jobs=4,
+                planned_rows=[{"benchmark": "terminal-bench-2.1", "task": "pypi-server"}],
+            )
+            doc = json.loads(camp.read_text(encoding="utf-8"))
+            self.assertEqual(doc["jobs"], 4)
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk"], "14.6.0")
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk-service"], "14.10.0")
+
 
 if __name__ == "__main__":
     unittest.main()

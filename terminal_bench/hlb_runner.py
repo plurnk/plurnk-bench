@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import contextlib
 import json
 import os
@@ -30,6 +31,8 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, override
 
 from harbor.agents.capabilities import AgentCapabilities
@@ -736,6 +739,150 @@ def load_corpus_tasks(corpus: str = "canary-12") -> tuple[dict[str, Any], list[d
     return doc, rows
 
 
+def find_latest_trial_dir(task_jobs: Path) -> Path | None:
+    """Locate the latest Harbor trial directory (`result.json` with `trial_name`) under `<jobs_dir>/<task>`."""
+    if not task_jobs.is_dir():
+        return None
+    candidates: list[tuple[int, float, Path]] = []
+    for entry in task_jobs.iterdir():
+        if not entry.is_dir():
+            continue
+        for candidate in (entry, *(c for c in entry.iterdir() if c.is_dir())):
+            res_path = candidate / "result.json"
+            if not res_path.is_file() or res_path.stat().st_size == 0:
+                continue
+            with contextlib.suppress(Exception):
+                doc = json.loads(res_path.read_text(encoding="utf-8"))
+                if isinstance(doc, dict) and doc.get("trial_name"):
+                    scored = int(
+                        (candidate / "verifier" / "reward.txt").is_file()
+                        or (candidate / "verifier" / "reward.json").is_file()
+                    )
+                    candidates.append((scored, res_path.stat().st_mtime, candidate))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], str(item[2])), reverse=True)
+    return candidates[0][2]
+
+
+def is_scored_trial_dir(trial_dir: Path | None) -> bool:
+    """Return True iff `trial_dir` has a finished Harbor `result.json` and a verifier reward file."""
+    if trial_dir is None or not trial_dir.is_dir():
+        return False
+    res_path = trial_dir / "result.json"
+    if not res_path.is_file() or res_path.stat().st_size == 0:
+        return False
+    try:
+        doc = json.loads(res_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(doc, dict) or not doc.get("trial_name") or not doc.get("finished_at"):
+        return False
+    for name in ("reward.txt", "reward.json"):
+        reward_path = trial_dir / "verifier" / name
+        if reward_path.is_file() and reward_path.stat().st_size > 0:
+            return True
+    return False
+
+
+def read_trial_quick_summary(trial_dir: Path | None) -> dict[str, Any]:
+    """Read quick reward and HLB ATIF/meter audit flags for progress logging."""
+    if trial_dir is None:
+        return {"reward": None, "audit_ok": None, "trajectory_status": None}
+    reward: float | None = None
+    reward_txt = trial_dir / "verifier" / "reward.txt"
+    reward_json = trial_dir / "verifier" / "reward.json"
+    with contextlib.suppress(Exception):
+        if reward_json.is_file():
+            reward = float(json.loads(reward_json.read_text(encoding="utf-8")).get("reward"))
+        elif reward_txt.is_file():
+            reward = float(reward_txt.read_text(encoding="utf-8").strip())
+    audit_ok: bool | None = None
+    traj_status: str | None = None
+    audit_path = trial_dir / "agent" / "hlb-audit.json"
+    with contextlib.suppress(Exception):
+        if audit_path.is_file():
+            audit_doc = json.loads(audit_path.read_text(encoding="utf-8"))
+            audit_ok = bool(audit_doc.get("ok"))
+            traj_status = str(audit_doc.get("trajectory_status"))
+    return {"reward": reward, "audit_ok": audit_ok, "trajectory_status": traj_status}
+
+
+def publish_trial_dir(trial_dir: Path, bench_home: Path) -> str | None:
+    """Publish one finished Harbor trial into `<bench_home>/run<N>-hlb-lite-...` via `src/publish.ts`."""
+    env = {**os.environ, "PLURNK_BENCH_HARNESS": "hlb-lite"}
+    proc = subprocess.run(
+        ["node", str(_BENCH_ROOT / "src" / "publish.ts"), str(trial_dir), str(bench_home)],
+        cwd=_BENCH_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        sys.stderr.write(f"warning: publish.ts failed for {trial_dir}: {proc.stderr.strip()}\n")
+        return None
+    marker = trial_dir / ".plurnk-bench-published"
+    if marker.is_file():
+        target = marker.read_text(encoding="utf-8").strip()
+        return target or None
+    return None
+
+
+def _git_head(repo_dir: Path) -> str | None:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def write_campaign_provenance(
+    jobs_dir: Path,
+    *,
+    corpus: str,
+    corpus_version: str,
+    setup_name: str,
+    upstream_alias: str | None,
+    manifest_version: str,
+    candidate_overlay: bool,
+    jobs: int,
+    planned_rows: list[dict[str, Any]],
+) -> Path:
+    """Write or refresh `<jobs_dir>/campaign.json` provenance before task dispatch."""
+    campaign_path = jobs_dir / "campaign.json"
+    existing: dict[str, Any] = {}
+    if campaign_path.is_file():
+        with contextlib.suppress(Exception):
+            existing = json.loads(campaign_path.read_text(encoding="utf-8"))
+    pkg_json_path = hlb_manifest.default_manifest_folder() / "package.json"
+    pkg_deps: dict[str, str] = {}
+    if pkg_json_path.is_file():
+        with contextlib.suppress(Exception):
+            pkg_deps = dict(json.loads(pkg_json_path.read_text(encoding="utf-8")).get("dependencies") or {})
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    doc = {
+        "schemaVersion": 1,
+        "corpus": corpus,
+        "corpusVersion": corpus_version,
+        "setupName": setup_name,
+        "setup": SETUP_PRESETS[setup_name],
+        "upstreamAlias": upstream_alias,
+        "manifestVersion": manifest_version,
+        "packageDependencies": pkg_deps,
+        "candidateOverlay": candidate_overlay,
+        "benchHead": _git_head(_BENCH_ROOT),
+        "jobs": jobs,
+        "startedAt": existing.get("startedAt") or now_iso,
+        "updatedAt": now_iso,
+        "plannedTasks": [{"benchmark": r["benchmark"], "task": r["task"]} for r in planned_rows],
+    }
+    campaign_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return campaign_path
+
+
 def _pack_candidate_if_requested(
     service_root: str | None,
     client_root: str | None,
@@ -775,6 +922,22 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate-client-root", default=None, help="Local plurnk client checkout to pack candidate tarballs from")
     parser.add_argument("--candidate-tarballs-dir", type=Path, default=None, help="Pre-packed candidate *.tgz folder")
     parser.add_argument("--jobs-dir", type=Path, default=None, help="Harbor jobs output directory")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=int(os.environ.get("PLURNK_BENCH_JOBS", "1")),
+        help="Concurrent Harbor tasks in flight (default PLURNK_BENCH_JOBS or 1)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip tasks under --jobs-dir that already have a completed, verifier-scored trial",
+    )
+    parser.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="Skip automatic src/publish.ts trial publication and campaign report generation",
+    )
     parser.add_argument("--harbor-bin", default=os.environ.get("HARBOR_BIN", "harbor"))
     parser.add_argument("--agent-timeout-multiplier", type=float, default=None, help="Optional Harbor --agent-timeout-multiplier override")
     parser.add_argument("--install-only", action="store_true", help="Run $0.00 container install verification without model inference")
@@ -828,6 +991,9 @@ def _main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"missing cached task directory: {r['benchmark']}/{r['task']} ({r['path']})\n")
         return 1
 
+    if args.jobs < 1:
+        sys.stderr.write("error: --jobs must be a positive integer\n")
+        return 2
     if not args.install_only and not args.upstream_alias:
         sys.stderr.write("error: set --upstream-alias (or PLURNK_MODEL) for live Gate 1 / Gate 2 trials\n")
         return 2
@@ -845,16 +1011,68 @@ def _main(argv: list[str] | None = None) -> int:
             jobs_dir / "_candidate_tarballs",
         )
 
+    write_campaign_provenance(
+        jobs_dir,
+        corpus=args.corpus,
+        corpus_version=corpus_version,
+        setup_name=args.setup,
+        upstream_alias=args.upstream_alias,
+        manifest_version=str(validation["version"]),
+        candidate_overlay=tarballs_dir is not None,
+        jobs=args.jobs,
+        planned_rows=selected,
+    )
+
     harbor_bin = shutil.which(args.harbor_bin) or args.harbor_bin
     fallback_harbor = Path.home() / ".local" / "share" / "uv" / "tools" / "harbor" / "bin" / "harbor"
     if not shutil.which(harbor_bin) and fallback_harbor.is_file():
         harbor_bin = str(fallback_harbor)
 
     preset = SETUP_PRESETS[args.setup]
-    rc = 0
-    for row in selected:
-        task_jobs = jobs_dir / row["task"]
+    total = len(selected)
+    print_lock = threading.Lock()
+    publish_lock = threading.Lock()
+    completed_count = 0
+
+    def _log(msg: str) -> None:
+        with print_lock:
+            sys.stdout.write(msg + "\n")
+            sys.stdout.flush()
+
+    _log(
+        f"hlb_runner: jobs_dir={jobs_dir} tasks={total} jobs={args.jobs} "
+        f"setup={args.setup} ({preset['route_model']}@{preset['effort']}) "
+        f"upstream={args.upstream_alias} overlay={tarballs_dir is not None}"
+    )
+
+    def _run_one(index: int, row: dict[str, Any]) -> int:
+        nonlocal completed_count
+        task_name = str(row["task"])
+        benchmark_name = str(row["benchmark"])
+        task_jobs = jobs_dir / task_name
         task_jobs.mkdir(parents=True, exist_ok=True)
+
+        if args.resume:
+            existing_trial = find_latest_trial_dir(task_jobs)
+            if is_scored_trial_dir(existing_trial):
+                assert existing_trial is not None
+                pub_name = "-"
+                if not args.install_only and not args.no_publish:
+                    with publish_lock:
+                        pub_dir = publish_trial_dir(existing_trial, bench_home)
+                        pub_name = Path(pub_dir).name if pub_dir else "skipped"
+                quick = read_trial_quick_summary(existing_trial)
+                with print_lock:
+                    completed_count += 1
+                    done_idx = completed_count
+                _log(
+                    f"[resume {done_idx}/{total}] {benchmark_name}/{task_name} "
+                    f"reward={quick['reward']} audit={quick['audit_ok']} published={pub_name}"
+                )
+                return 0
+
+        _log(f"[start {index}/{total}] {benchmark_name}/{task_name}")
+        t0 = time.monotonic()
         cmd = [
             harbor_bin,
             "run",
@@ -870,7 +1088,7 @@ def _main(argv: list[str] | None = None) -> int:
             "--ak",
             f"setup={args.setup}",
             "--ak",
-            f"benchmark={row['benchmark']}",
+            f"benchmark={benchmark_name}",
         ]
         if args.upstream_alias and not args.install_only:
             cmd += ["--ak", f"upstream_alias={args.upstream_alias}"]
@@ -882,16 +1100,60 @@ def _main(argv: list[str] | None = None) -> int:
             cmd.append("--install-only")
 
         env = {**os.environ, "PYTHONPATH": f"{_BENCH_ROOT}:{os.environ.get('PYTHONPATH', '')}".rstrip(":")}
-        proc = subprocess.run(cmd, cwd=_BENCH_ROOT, env=env, check=False)
-        if proc.returncode != 0:
-            rc = proc.returncode
-            continue
+        launch_log = task_jobs / "launch.log"
+        with launch_log.open("a", encoding="utf-8") as log_fp:
+            proc = subprocess.run(cmd, cwd=_BENCH_ROOT, env=env, stdout=log_fp, stderr=subprocess.STDOUT, check=False)
+
+        elapsed = time.monotonic() - t0
+        task_rc = proc.returncode
         job_results = sorted(task_jobs.glob("*/result.json"))
         if job_results:
-            latest_job = json.loads(job_results[-1].read_text(encoding="utf-8"))
-            errored = int((latest_job.get("stats") or {}).get("n_errored_trials") or 0)
-            if errored > 0:
-                rc = 1
+            with contextlib.suppress(Exception):
+                latest_job = json.loads(job_results[-1].read_text(encoding="utf-8"))
+                errored = int((latest_job.get("stats") or {}).get("n_errored_trials") or 0)
+                if errored > 0 and task_rc == 0:
+                    task_rc = 1
+
+        trial_dir = find_latest_trial_dir(task_jobs)
+        pub_name = "-"
+        if trial_dir is not None and not args.install_only and not args.no_publish:
+            with publish_lock:
+                pub_dir = publish_trial_dir(trial_dir, bench_home)
+                pub_name = Path(pub_dir).name if pub_dir else "skipped"
+
+        quick = read_trial_quick_summary(trial_dir)
+        verdict = (
+            "INSTALL-OK"
+            if (args.install_only and task_rc == 0)
+            else ("PASS" if quick["reward"] == 1.0 else ("FAIL" if quick["reward"] is not None else "ERROR"))
+        )
+        with print_lock:
+            completed_count += 1
+            done_idx = completed_count
+        _log(
+            f"[done {done_idx}/{total}] {verdict} {benchmark_name}/{task_name} "
+            f"(rc={task_rc}, reward={quick['reward']}, audit={quick['audit_ok']}, "
+            f"traj={quick['trajectory_status']}, wall={elapsed:.1f}s, published={pub_name})"
+        )
+        return task_rc
+
+    rc = 0
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [pool.submit(_run_one, idx, row) for idx, row in enumerate(selected, start=1)]
+        for fut in as_completed(futures):
+            task_rc = fut.result()
+            if task_rc != 0 and rc == 0:
+                rc = task_rc
+
+    if not args.install_only and not args.no_publish:
+        report_proc = subprocess.run(
+            ["node", str(_THIS_DIR / "hlb_report.ts"), str(jobs_dir), "--corpus", args.corpus],
+            cwd=_BENCH_ROOT,
+            check=False,
+        )
+        if report_proc.returncode != 0 and rc == 0:
+            rc = report_proc.returncode
+
     return rc
 
 
