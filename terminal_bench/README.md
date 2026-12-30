@@ -71,13 +71,17 @@ zero-Python community manifest (`schema: 1`) against the frozen `2026-12-18b`
 
 ```sh
 python -m terminal_bench.hlb_manifest
-python -m terminal_bench.hlb_runner --preflight --corpus canary-12
+python -m terminal_bench.hlb_runner --preflight --corpus community-light
 python -m terminal_bench.hlb_runner --install-only --corpus canary-12 --task build-pmars
 PLURNK_MODEL="your-model-alias" python -m terminal_bench.hlb_runner \
-  --corpus canary-12 --setup deepseek \
-  --candidate-service-root ../plurnk-service --candidate-client-root ../plurnk
+  --corpus community-light --setup deepseek --jobs 4
+node terminal_bench/hlb_report.ts /path/to/jobs-dir --bundle /path/to/evidence-bundle
 ```
 
-`hlb_runner` renders `manifest.json` directly into the container, proxies model calls
-through `meter_shim.py` on container loopback (`127.0.0.1:8787`), and writes
-`hlb-meter.jsonl` and `hlb-audit.json` beside `trajectory.json` ({§hf-lite-preflight}).
+Pass `--resume --jobs-dir /path/to/jobs-dir` to continue an interrupted campaign without
+re-running verifier-scored tasks, or `--candidate-service-root ../plurnk-service --candidate-client-root ../plurnk`
+to rehearse unpublished local commits before a release. `hlb_runner` renders `manifest.json`
+directly into the container, proxies model calls through `meter_shim.py` on container loopback
+(`127.0.0.1:8787`), writes `hlb-meter.jsonl` and `hlb-audit.json` beside `trajectory.json`,
+publishes finished trials into `~/benchmarks/run<N>-hlb-lite-.../`, and renders `report.json`
+and `REPORT.md` ({§hf-lite-preflight}).
