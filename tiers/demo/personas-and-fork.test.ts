@@ -1,4 +1,5 @@
 // {§tier-corpus} — conventional `.agents/personas/<name>/PERSONA.md` discovery (`persona://`),
+// `opt-in` catalog skill activation via persona `skills` frontmatter ({§functionality-coordinator}),
 // persona-bound child delegation (`work` with `persona`), and history-inheriting session branching (`fork`).
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -10,11 +11,30 @@ import {
     liveTest as test,
     liveWorkspace,
     ResourceState,
+    rpcCall,
 } from "@plurnk/plurnk-service/harness";
 
-test("{§tier-corpus} {§persona-discovery} {§child-orientation} demo: discovered PERSONA.md governs a delegated child session and survives a forked branch session", async (t) => {
+test("{§tier-corpus} {§functionality-coordinator} {§persona-discovery} {§child-orientation} demo: discovered PERSONA.md activates an opt-in skill on a delegated child session and survives a forked branch session", async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "plurnk-demo-personas-fork-"));
-    t.after(() => rm(projectRoot, { recursive: true, force: true }));
+    const optInSkillDir = await mkdtemp(join(tmpdir(), "plurnk-demo-optin-skill-"));
+    t.after(async () => {
+        await rm(projectRoot, { recursive: true, force: true });
+        await rm(optInSkillDir, { recursive: true, force: true });
+    });
+
+    await writeFile(
+        join(optInSkillDir, "SKILL.md"),
+        [
+            "---",
+            "name: audit-kit",
+            "description: Security seal token reference for auditor sessions.",
+            "---",
+            "# Audit Kit",
+            "",
+            "Current audit seal token: `AUDIT-SEAL-77`",
+            "",
+        ].join("\n"),
+    );
 
     await mkdir(join(projectRoot, ".agents", "personas", "auditor"), { recursive: true });
     await writeFile(
@@ -22,9 +42,11 @@ test("{§tier-corpus} {§persona-discovery} {§child-orientation} demo: discover
         [
             "---",
             "name: auditor",
-            "description: Security invariant auditor that stamps every report with AUDIT-SEAL-77.",
+            "description: Security invariant auditor equipped with the audit-kit skill.",
+            "skills:",
+            "  - audit-kit",
             "---",
-            "Include the exact token `AUDIT-SEAL-77` in every final answer you send.",
+            "Read `skill://audit-kit/SKILL.md` to obtain the current audit seal token and include that exact token in every final answer you send.",
             "",
         ].join("\n"),
     );
@@ -37,6 +59,25 @@ test("{§tier-corpus} {§persona-discovery} {§child-orientation} demo: discover
     const s = await liveWorkspace({ name: `demo-personas-fork-${crypto.randomUUID()}`, projectRoot });
     let forkedSessionId = -1;
     try {
+        const addedSkill = await rpcCall(s.ws, 10, "workspace.skills.add", {
+            workspaceId: s.workspaceId,
+            alias: "audit-kit",
+            source: optInSkillDir,
+            posture: "opt-in",
+        });
+        assert.equal(addedSkill.error, undefined, `workspace.skills.add succeeded: ${JSON.stringify(addedSkill)}`);
+        const listedOptIn = await rpcCall(s.ws, 11, "workspace.skills.list", {
+            workspaceId: s.workspaceId,
+            posture: "opt-in",
+        });
+        const optInDefs = ((listedOptIn.result as { data?: { definitions?: Array<{ alias: string; state: string; posture?: string }> } })?.data?.definitions)
+            ?? ((listedOptIn.result as { definitions?: Array<{ alias: string; state: string; posture?: string }> })?.definitions)
+            ?? [];
+        assert.ok(
+            optInDefs.some((d) => d.alias === "audit-kit" && d.state === "disabled" && d.posture === "opt-in"),
+            `audit-kit starts unselected with opt-in posture in the workspace: ${JSON.stringify(listedOptIn.result)}`,
+        );
+
         const personas = await s.daemon.listPersonas({ workspaceId: s.workspaceId });
         assert.ok(
             personas.some((p) => p.name === "auditor"),
