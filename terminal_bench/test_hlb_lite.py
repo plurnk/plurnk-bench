@@ -732,15 +732,28 @@ class HlbCommunityAgentTests(unittest.TestCase):
                 corpus_version="2026-12-18b",
                 setup_name="deepseek",
                 upstream_alias="deepdumb",
-                manifest_version="14.6.0",
+                manifest_version="14.7.0",
                 candidate_overlay=False,
                 jobs=4,
                 planned_rows=[{"benchmark": "terminal-bench-2.1", "task": "pypi-server"}],
             )
             doc = json.loads(camp.read_text(encoding="utf-8"))
             self.assertEqual(doc["jobs"], 4)
-            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk"], "14.6.0")
-            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk-service"], "14.10.0")
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk"], "14.7.0")
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk-service"], "14.11.0")
+
+    def test_preflight_benchmark_slice_filter_selects_50_deepswe_tasks(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from terminal_bench.hlb_runner import _main
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = _main(["--corpus", "community-light", "--benchmark", "deep-swe", "--preflight"])
+        self.assertIn(rc, (0, 1))
+        summary = json.loads(buf.getvalue())
+        self.assertEqual(summary["tasks_selected"], 50)
+        self.assertEqual(summary["manifest"]["version"], "14.7.0")
 
 
 if __name__ == "__main__":

@@ -1112,7 +1112,12 @@ def _main(argv: list[str] | None = None) -> int:
         doc, rows = load_corpus_tasks(args.corpus)
         corpus_version = str(doc.get("version", args.corpus))
         wanted = set(args.task)
-        selected = [r for r in rows if not wanted or r["task"] in wanted]
+        selected = [
+            r
+            for r in rows
+            if (not args.benchmark or r["benchmark"] == args.benchmark)
+            and (not wanted or r["task"] in wanted)
+        ]
         if wanted and len(selected) != len(wanted):
             found = {r["task"] for r in selected}
             missing = sorted(wanted - found)
