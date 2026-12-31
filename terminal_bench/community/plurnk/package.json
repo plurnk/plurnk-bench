@@ -2,7 +2,7 @@
   "name": "hlb-community-plurnk",
   "private": true,
   "dependencies": {
-    "@plurnk/plurnk": "14.7.0",
-    "@plurnk/plurnk-service": "14.11.0"
+    "@plurnk/plurnk": "14.7.1",
+    "@plurnk/plurnk-service": "14.12.0"
   }
 }

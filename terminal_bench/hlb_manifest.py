@@ -3,8 +3,8 @@
 Implements the exact declarative manifest contract (`SCHEMA = 1`) used by HF Leaderboard's
 trusted community runner (`hlb/community.py` + `hlb/conformity.py`):
 - Offline `check_schema(manifest, folder)` validating required/optional keys, SPDX license,
-  logo bounds, pinned npm/pypi/release locks (including Node >= 18 `node`/`node_sha256`/
-  `node_musl_sha256`), key-env & forbidden-token isolation, no `| tee` exec-buffer hazard,
+  logo bounds, pinned npm/pypi/release locks (including `install.npm.node` validated against
+  `NODE_BUILDS`), key-env & forbidden-token isolation, no `| tee` exec-buffer hazard,
   and sentinel-rendered `settings` path checks (`SENTINEL`, `reply_room = 30864`, `$if: images`,
   `$if: strict_window`).
 - `conformity_problems(bundled)` checking plan shape invariance across public models under
@@ -35,9 +35,16 @@ KEY = f"${{{SANDBOX_KEY_ENV}}}"
 KEY_SLOT = "HLB_COMMUNITY_KEY_SLOT"
 INSTALL_ROOT = "/opt/hlb/community"
 LOGS = "/logs/agent"
-DEFAULT_NODE = "v22.23.3"
-DEFAULT_NODE_SHA256 = "1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af"
-DEFAULT_NODE_MUSL_SHA256 = "633f49a4f388c5f9564d56d9c0f5ffa394346d92ca0076fe21cf776ece1988bc"
+NODE_BUILDS = {
+    "22.23.3": "1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af",
+    "24.24.0": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    "26.15.1": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
+}
+NODE_MUSL_BUILDS = {
+    "22.23.3": "633f49a4f388c5f9564d56d9c0f5ffa394346d92ca0076fe21cf776ece1988bc",
+    "26.15.1": "c73d3bc92ade871b5d7a1f325deb7ea411503b3b7094b71833f7562a5b7bf0dd",
+}
+NODE = "22.23.3"
 NODE_DIR = "node"
 LOCK_UPLOAD = "/tmp/hlb-community-lock"
 CANDIDATE_TARBALL_UPLOAD = "/tmp/hlb-community-candidate"
@@ -283,11 +290,13 @@ def _download(url: str, out: str, sha256: str) -> str:
     )
 
 
+def node_version(manifest: dict[str, Any]) -> str:
+    return str(manifest["install"]["npm"].get("node") or NODE).removeprefix("v")
+
+
 def _npm_node(npm: dict[str, Any]) -> tuple[str, str, str | None]:
-    if "node" not in npm:
-        return DEFAULT_NODE, DEFAULT_NODE_SHA256, DEFAULT_NODE_MUSL_SHA256
-    musl = str(s) if (s := npm.get("node_musl_sha256")) else None
-    return f"v{str(npm['node']).removeprefix('v')}", str(npm["node_sha256"]), musl
+    ver = str(npm.get("node") or NODE).removeprefix("v")
+    return f"v{ver}", NODE_BUILDS[ver], NODE_MUSL_BUILDS.get(ver)
 
 
 def install_script(
@@ -562,23 +571,6 @@ def output_limit_fact(manifest: dict[str, Any]) -> str:
 
 def _check_npm_lock(npm: dict[str, Any], version: str, folder: Path) -> list[str]:
     errors: list[str] = []
-    if "node" in npm:
-        m = _NODE_VERSION.match(npm["node"]) if isinstance(npm["node"], str) else None
-        if not m or int(m.group("major")) < 18:
-            errors.append(
-                "install.npm.node: an exact released Node.js >= 18 version such as 24.24.0 (no ranges or tags)"
-            )
-        if not _SHA256.match(str(npm.get("node_sha256", ""))):
-            errors.append(
-                "install.npm.node_sha256: sha256 of node-v<node>-linux-x64.tar.gz from nodejs.org SHASUMS256.txt, 64 lower-case hex digits"
-            )
-        if "node_musl_sha256" in npm and not _SHA256.match(str(npm.get("node_musl_sha256", ""))):
-            errors.append(
-                "install.npm.node_musl_sha256: sha256 of node-v<node>-linux-x64-musl.tar.gz from nodejs.org SHASUMS256.txt, 64 lower-case hex digits"
-            )
-    elif "node_sha256" in npm or "node_musl_sha256" in npm:
-        errors.append("install.npm.node: required when node_sha256 or node_musl_sha256 is set")
-
     lock_name = str(npm.get("lock", "package-lock.json"))
     path = folder / lock_name
     if not path.is_file():
@@ -654,7 +646,7 @@ def _check_install(manifest: dict[str, Any], folder: Path) -> list[str]:
         )
     allowed = {
         "release": {"url", "sha256", "unpack", "format", "binary"},
-        "npm": {"package", "lock", "node", "node_sha256", "node_musl_sha256"},
+        "npm": {"package", "lock", "node"},
         "pypi": {"package", "python", "lock"},
     }[kinds[0]]
     if not isinstance(inst[kinds[0]], dict):
@@ -679,6 +671,10 @@ def _check_install(manifest: dict[str, Any], folder: Path) -> list[str]:
             errors.append("install.release.binary: the file name for a single-binary download")
     elif "npm" in inst:
         errors += _check_npm_lock(inst["npm"], version, folder)
+        if "node" in inst["npm"] and inst["npm"]["node"] not in NODE_BUILDS:
+            errors.append(
+                f"install.npm.node: one of the Node.js builds the install knows ({', '.join(NODE_BUILDS)})"
+            )
     else:
         errors += _check_pypi_lock(inst["pypi"], version, folder)
     return errors

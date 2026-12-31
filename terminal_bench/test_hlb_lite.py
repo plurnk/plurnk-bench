@@ -205,6 +205,13 @@ class HlbManifestTests(unittest.TestCase):
             lock_probs = [p.message for p in hlb_manifest.check_schema(bad_version, bad_folder) if p.level == "error"]
             self.assertTrue(any("must depend on @plurnk/plurnk exactly at 99.99.99" in m for m in lock_probs))
 
+            bad_npm = copy.deepcopy(self.manifest)
+            bad_npm["install"]["npm"]["node_sha256"] = "0" * 64
+            bad_npm["install"]["npm"]["node"] = "25.0.0"
+            npm_probs = [p.message for p in hlb_manifest.check_schema(bad_npm, bad_folder) if p.level == "error"]
+            self.assertTrue(any("install.npm.node_sha256: unknown field" in m for m in npm_probs), npm_probs)
+            self.assertTrue(any("install.npm.node: one of the Node.js builds the install knows" in m for m in npm_probs), npm_probs)
+
 
 class _UpstreamStubServer:
     def __init__(self) -> None:
@@ -732,15 +739,15 @@ class HlbCommunityAgentTests(unittest.TestCase):
                 corpus_version="2026-12-18b",
                 setup_name="deepseek",
                 upstream_alias="deepdumb",
-                manifest_version="14.7.0",
+                manifest_version="14.7.1",
                 candidate_overlay=False,
                 jobs=4,
                 planned_rows=[{"benchmark": "terminal-bench-2.1", "task": "pypi-server"}],
             )
             doc = json.loads(camp.read_text(encoding="utf-8"))
             self.assertEqual(doc["jobs"], 4)
-            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk"], "14.7.0")
-            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk-service"], "14.11.0")
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk"], "14.7.1")
+            self.assertEqual(doc["packageDependencies"]["@plurnk/plurnk-service"], "14.12.0")
 
     def test_preflight_benchmark_slice_filter_selects_50_deepswe_tasks(self) -> None:
         import io
@@ -753,7 +760,7 @@ class HlbCommunityAgentTests(unittest.TestCase):
         self.assertIn(rc, (0, 1))
         summary = json.loads(buf.getvalue())
         self.assertEqual(summary["tasks_selected"], 50)
-        self.assertEqual(summary["manifest"]["version"], "14.7.0")
+        self.assertEqual(summary["manifest"]["version"], "14.7.1")
 
 
 if __name__ == "__main__":
