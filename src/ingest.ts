@@ -34,6 +34,21 @@ export interface PlurnkDoc {
     problem?: ProblemDetails | null;
 }
 
+const TERMINAL_MISSING_PROBLEM_TYPE = "https://problems.plurnk.xyz/client/transport/terminal-missing";
+
+const hasTerminalUsageEnvelope = (doc: PlurnkDoc): doc is PlurnkDoc & { usage: Usage } => {
+    if (doc.usage === undefined || doc.usage === null) return false;
+    if (
+        typeof doc.usage === "object" &&
+        !Array.isArray(doc.usage) &&
+        !Object.hasOwn(doc.usage, "accounting") &&
+        doc.problem?.type === TERMINAL_MISSING_PROBLEM_TYPE
+    ) {
+        return false;
+    }
+    return true;
+};
+
 const assertPlurnkDoc = (doc: PlurnkDoc): PlurnkDoc => {
     if (doc.schemaVersion !== 6) {
         throw new Error(`unsupported plurnk client JSON schema ${String(doc.schemaVersion)}; expected 6`);
@@ -41,7 +56,7 @@ const assertPlurnkDoc = (doc: PlurnkDoc): PlurnkDoc => {
     if ("error" in doc) {
         throw new Error("legacy plurnk client error field is not supported; use problem");
     }
-    if (doc.usage !== undefined && doc.usage !== null) {
+    if (hasTerminalUsageEnvelope(doc)) {
         assertProviderAccountingProjection(
             doc.usage.accounting,
             "plurnk client usage.accounting",
@@ -95,7 +110,13 @@ export interface RewardJson {
 // doc → error, timed out → timeout, final status 499 → cancelled, else fail).
 export const deriveOutcome = (doc: PlurnkDoc, reward: RewardJson | null): Outcome => {
     if (reward?.reward === 1) return "pass";
-    if (doc.problem !== undefined && doc.problem !== null && doc.finalStatus === undefined) return "error";
+    if (
+        doc.problem !== undefined &&
+        doc.problem !== null &&
+        (doc.finalStatus === undefined || doc.problem.type === TERMINAL_MISSING_PROBLEM_TYPE)
+    ) {
+        return "error";
+    }
     if (doc.timedOut === true) return "timeout";
     if (doc.finalStatus === 499) return "cancelled";
     if (reward === null) return "error";   // oracle never graded and the loop didn't pass
@@ -103,7 +124,7 @@ export const deriveOutcome = (doc: PlurnkDoc, reward: RewardJson | null): Outcom
 };
 
 const usageOf = (doc: PlurnkDoc): Usage | undefined => {
-    if (doc.usage === undefined || doc.usage === null) return undefined;
+    if (!hasTerminalUsageEnvelope(doc)) return undefined;
     return doc.usage;
 };
 
