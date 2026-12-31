@@ -119,10 +119,8 @@ const runEditGroup = async (
     }
 };
 
-test("{§tier-corpus} {§edit} {§line-anchors} {§zero-width-column-one-insert} live: EDIT coordinate and structural forms — line, hash, range, insert, and column land without refusals", async (t) => {
-    await runEditGroup("coordinate", COORDINATE_FORMS, t.signal, (msg) => t.diagnostic(msg));
-});
+const ALL_TAUGHT_FORMS: readonly EditSpecimen[] = [...COORDINATE_FORMS, ...BOUNDARY_AND_PATTERN_FORMS];
 
-test("{§tier-corpus} {§edit} {§edit-pattern} live: EDIT boundary, pattern, and whole forms — prepend, append, pattern, and whole land without refusals", async (t) => {
-    await runEditGroup("boundary-pattern", BOUNDARY_AND_PATTERN_FORMS, t.signal, (msg) => t.diagnostic(msg));
+test("{§tier-corpus} {§edit} {§line-anchors} {§zero-width-column-one-insert} {§edit-pattern} live: EDIT coordinate, structural, boundary, pattern, and whole forms land without refusals", async (t) => {
+    await runEditGroup("all-forms", ALL_TAUGHT_FORMS, t.signal, (msg) => t.diagnostic(msg));
 });

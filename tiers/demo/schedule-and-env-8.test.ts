@@ -14,7 +14,7 @@ import {
     waitForDb,
 } from "@plurnk/plurnk-service/harness";
 
-test("{§tier-corpus} {§schedule-principals} {§env-functionality} {§mimetype-symbol} demo: deterministic _plurnk schedule runs with 0 model turns, followed by env://, $PLURNK_ENV, and &Symbol query", async (t) => {
+test("{§tier-corpus} {§schedule-principals} {§schedule-delivery} {§schedule-residency} {§schedule-rule} {§env-functionality} {§mimetype-symbol} demo: deterministic _plurnk schedule runs with 0 model turns, followed by env://, $PLURNK_ENV, &Symbol query, and one-time model self-reminder", async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "plurnk-demo-schedule-env-8-"));
     t.after(() => rm(projectRoot, { recursive: true, force: true }));
 
@@ -118,6 +118,29 @@ test("{§tier-corpus} {§schedule-principals} {§env-functionality} {§mimetype-
             ({ tx, status_rx }) => status_rx === 200 && tx.includes('"dialect":"graph"') && tx.includes("&computeTariffWindow"),
         );
         assert.equal(usedSymbolMatcher, true, "model executed a 200 Tree-sitter symbol matcher query on computeTariffWindow");
+
+        // Phase 3: Model-authored one-time reminder (`schedule://` delivery in the same workspace).
+        const reminderLoop = await liveLoop(
+            s,
+            3,
+            {
+                sessionId: loop.modelSessionId,
+                prompt:
+                    "Use `plurnk.schedule` to arrange one one-time reminder to yourself within the next 2 seconds "
+                    + "containing `schedule-probe-ack`. Wait until the scheduled message arrives, then quote `schedule-probe-ack` in your reply. "
+                    + "Do not use a shell timer or send an immediate message.",
+                maxTurns: 12,
+            },
+            { signal: t.signal },
+        );
+        assert.equal(reminderLoop.finalStatus, 200, "the reminder loop concluded cleanly");
+        const messages = await s.db.test_messages_by_session.all<{ source: string | null; body: string }>({
+            session_id: reminderLoop.modelSessionId,
+        });
+        const reminders = messages.filter(({ source }) => source?.startsWith("schedule://") === true);
+        assert.equal(reminders.length, 1, "the schedule module delivered exactly one scheduled reminder");
+        assert.match(reminders[0].body, /schedule-probe-ack/u);
+        assert.match(reminderLoop.lastContent, /schedule-probe-ack/u);
         assert.deepEqual(await ResourceState.check(s.db), []);
     } finally {
         await s.cleanup();

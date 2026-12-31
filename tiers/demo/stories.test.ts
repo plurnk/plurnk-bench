@@ -188,7 +188,7 @@ test("{§tier-corpus} {§teaching-corpus} story: self-audit — the model critiq
     }
 });
 
-test("{§tier-corpus} {§move} {§edit} story: draft a brief, tighten it, then file it away", async (t) => {
+test("{§tier-corpus} {§move} {§edit} {§file-snapshot-revision} story: draft a brief, tighten it, then file it away without fragmenting identity", async (t) => {
     const sizes: number[] = [];
     const chain = await runStoryChain({
         signal: t.signal,
@@ -204,6 +204,9 @@ test("{§tier-corpus} {§move} {§edit} story: draft a brief, tighten it, then f
         },
     });
     try {
+        for (const [i, step] of chain.steps.entries()) {
+            assert.equal(step.finalStatus, 200, `step ${i + 1} concluded`);
+        }
         assert.ok(sizes[0] > 200, `the draft has substantial prose; got ${sizes[0]} chars`);
         assert.ok(sizes[1] > 0 && sizes[1] < sizes[0], `the refined brief is shorter (${sizes[1]} < ${sizes[0]} chars)`);
         const inDrafts = await readFile(join(chain.workspace, "drafts", "brief.md"), "utf8").catch(() => null);
@@ -212,33 +215,10 @@ test("{§tier-corpus} {§move} {§edit} story: draft a brief, tighten it, then f
         assertSingleProseParagraph(inDrafts);
         const atRoot = await readFile(join(chain.workspace, "brief.md"), "utf8").catch(() => null);
         assert.equal(atRoot, null, "the move left no brief.md at the workspace root");
-    } finally {
-        await chain.cleanup();
-    }
-});
-
-test("{§tier-corpus} {§file-snapshot-revision}: create and revise a decisions document without fragmenting identity", async (t) => {
-    const chain = await runStoryChain({
-        signal: t.signal,
-        label: "resource-state-edit",
-        prompts: [
-            "Create a new file docs/decisions.md that lists exactly two architecture decisions as bullet points: we use express, and we use sqlite.",
-            "In docs/decisions.md, change the sqlite decision to postgres. Leave the express one alone.",
-            "Read docs/decisions.md and tell me both decisions in one sentence.",
-        ],
-    });
-    try {
-        for (const [i, step] of chain.steps.entries()) {
-            assert.equal(step.finalStatus, 200, `step ${i + 1} concluded`);
-        }
-        const onDisk = await readFile(join(chain.workspace, "docs/decisions.md"), "utf8");
-        assert.match(onDisk, /express/i, "the surviving decision is on disk");
-        assert.match(onDisk, /postgres/i, "the revision landed on disk");
-        assert.doesNotMatch(onDisk, /sqlite/i, "the revised decision is gone");
-        assert.match(chain.steps[2].lastContent, /express/i, "the model reports its own work");
-        assert.match(chain.steps[2].lastContent, /postgres/i);
-        const row = await chain.db.test_count_rows_for_pathname.get<{ n: number }>({ pathname: "docs/decisions.md" });
-        assert.equal(row?.n, 1, "the created file has exactly one durable identity");
+        const movedRows = await chain.db.test_count_rows_for_pathname.get<{ n: number }>({ pathname: "drafts/brief.md" });
+        const rootRows = await chain.db.test_count_rows_for_pathname.get<{ n: number }>({ pathname: "brief.md" });
+        assert.equal(movedRows?.n, 1, "relocated drafts/brief.md holds exactly one durable entry identity");
+        assert.equal(rootRows?.n, 0, "old brief.md coordinate was cleanly retired on move");
     } finally {
         await chain.cleanup();
     }

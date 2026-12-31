@@ -18,9 +18,6 @@
         "alias-declaration",
         "alias-parse"
     ],
-    "../plurnk-service/plurnk-auth/SPEC.md": [
-        "auth-configuration"
-    ],
     "../plurnk-service/plurnk-client-kit/SPEC.md": [
         "client-actors-command",
         "client-collection-browsing",
@@ -29,7 +26,6 @@
         "client-diagnostics",
         "client-family-commands",
         "client-interactive-commands",
-        "client-oauth-pkce",
         "client-schedule-command",
         "client-session-status"
     ],
@@ -59,7 +55,6 @@
         "credential-authority",
         "db-durability",
         "db-migrations",
-        "derivation-dedup-parallel",
         "edit-result-receipt-projection",
         "emission-admission",
         "emission-history",
@@ -69,7 +64,6 @@
         "find",
         "find-result-projection",
         "fs-namespace",
-        "fs-write-surface",
         "functionality-inspection",
         "functionality-model-projection",
         "host-path-layout",
@@ -87,7 +81,6 @@
         "module-lifecycle",
         "module-shutdown-order",
         "module-workspace-residency",
-        "observability-boundary",
         "op-invariants",
         "op-methods-op-dispatch",
         "operation-results",
@@ -127,9 +120,7 @@
         "workspace-horizon"
     ],
     "../plurnk-service/plurnk-digest/SPEC.md": [
-        "digest-evidence-reader",
-        "digest-requiem",
-        "share-packet-names"
+        "digest-requiem"
     ],
     "../plurnk-service/plurnk-execs/SPEC.md": [
         "executor-contract",
@@ -141,30 +132,22 @@
         "executor-subprocess"
     ],
     "../plurnk-service/plurnk-mcp/SPEC.md": [
-        "mcp-authority",
         "mcp-ema",
         "mcp-event-watch",
         "mcp-events",
-        "mcp-host-composition",
-        "mcp-module",
         "mcp-open-work",
         "mcp-result-content",
         "mcp-secrets",
         "mcp-skills",
-        "mcp-transports",
         "oauth-client-credentials"
     ],
     "../plurnk-service/plurnk-meta/SPEC.md": [
         "ambient-http-transport",
         "env-knob",
-        "extension-discovery",
-        "observed-span"
+        "extension-discovery"
     ],
     "../plurnk-service/plurnk-mimetypes-application-ipynb/SPEC.md": [
         "ipynb-reading"
-    ],
-    "../plurnk-service/plurnk-mimetypes-application-json/SPEC.md": [
-        "json-strictness"
     ],
     "../plurnk-service/plurnk-mimetypes-application-jsonl/SPEC.md": [
         "jsonl-records"
@@ -208,8 +191,7 @@
         "mimetype-lifecycle",
         "mimetype-parser-coordinates",
         "mimetype-query",
-        "mimetype-references",
-        "treesitter-runtime-gate"
+        "mimetype-references"
     ],
     "../plurnk-service/plurnk-models/SPEC.md": [
         "model-catalog-build",
@@ -220,9 +202,6 @@
         "functionality-adapter",
         "module-contract",
         "module-seam-slices"
-    ],
-    "../plurnk-service/plurnk-otel/SPEC.md": [
-        "otel-module"
     ],
     "../plurnk-service/plurnk-parser/SPEC.md": [
         "expression-boundaries",
@@ -246,12 +225,7 @@
         "provider-request-authority",
         "provider-sdk-boundary"
     ],
-    "../plurnk-service/plurnk-schedule/SPEC.md": [
-        "schedule-residency",
-        "schedule-rule"
-    ],
     "../plurnk-service/plurnk-schemes-http/SPEC.md": [
-        "http-host-policy",
         "http-lifecycle",
         "http-manifest",
         "http-status",
@@ -268,10 +242,6 @@
         "scheme-discovery",
         "scheme-operation-dispatch",
         "slicer-text-algebra"
-    ],
-    "../plurnk-service/plurnk-skills/SPEC.md": [
-        "skills-hotload",
-        "skills-module"
     ],
     "../plurnk-service/plurnk-spec-check/SPEC.md": [
         "spec-check-cli",
@@ -348,10 +318,8 @@
         "cli-configuration-source",
         "cli-inline-review",
         "cli-interactive-command-discovery",
-        "cli-invocation",
         "cli-markdown-projection",
         "cli-model-selection",
-        "cli-output-channels",
         "cli-problems-and-notices",
         "cli-rendering",
         "cli-session-status",
