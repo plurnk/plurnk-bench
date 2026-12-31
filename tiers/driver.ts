@@ -18,14 +18,13 @@ import { dirname, join, resolve } from "node:path";
 import test, { type TestContext, type TestOptions } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseEnv, promisify } from "node:util";
+import { parseEnv } from "node:util";
 import type { UpdateSessionNotification } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { PlurnkAcpClient } from "@plurnk/plurnk-acp/client";
 import { Digest, Share } from "@plurnk/plurnk-digest";
 import EvidenceReader from "@plurnk/plurnk-service/evidence";
 import Launch, { type LaunchedDaemon } from "@plurnk/plurnk-service/launch";
 
-const execFileAsync = promisify(execFile);
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const benchRoot = resolve(moduleDir, "..");
 
@@ -309,6 +308,7 @@ const SCRUBBED_HOST_ENV_KEYS = [
     "PLURNK_AUTH_CLIENT_ID",
     "PLURNK_AUTH_AUDIENCE",
     "PLURNK_AUTH_USERS",
+    "PLURNK_CLIENT_YOLO",
     "LISTEN_FDS",
     "LISTEN_PID",
 ] as const;
@@ -804,6 +804,7 @@ export const runPlurnkCli = async (
         readonly cwd?: string;
         readonly homeDir?: string;
         readonly env?: Readonly<Record<string, string | undefined>>;
+        readonly stdin?: string;
         readonly timeoutMs?: number;
     } = {},
 ): Promise<CliResult> => {
@@ -817,14 +818,31 @@ export const runPlurnkCli = async (
         ...(options.env ?? {}),
     });
     try {
-        const { stdout, stderr } = await execFileAsync(
-            process.execPath,
-            [cliEntry, ...args],
-            {
-                cwd: options.cwd ?? clientRoot,
-                env,
-                timeout: options.timeoutMs ?? 60_000,
-                maxBuffer: 16 * 1024 * 1024,
+        const { stdout, stderr } = await new Promise<{ readonly stdout: string; readonly stderr: string }>(
+            (resolveExec, rejectExec) => {
+                const child = execFile(
+                    process.execPath,
+                    [cliEntry, ...args],
+                    {
+                        cwd: options.cwd ?? clientRoot,
+                        env,
+                        timeout: options.timeoutMs ?? 60_000,
+                        maxBuffer: 16 * 1024 * 1024,
+                    },
+                    (error, out, err) => {
+                        if (error !== null) {
+                            Object.assign(error, { stdout: out, stderr: err });
+                            rejectExec(error);
+                            return;
+                        }
+                        resolveExec({ stdout: out, stderr: err });
+                    },
+                );
+                if (options.stdin !== undefined) {
+                    child.stdin?.end(options.stdin);
+                } else {
+                    child.stdin?.end();
+                }
             },
         );
         return { status: 0, stdout, stderr };
