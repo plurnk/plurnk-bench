@@ -410,6 +410,70 @@ test("{§digest-boundary} legacy client error documents are rejected instead of 
         /legacy plurnk client error field/,
     );
 });
+
+test("{§digest-boundary} {§verdicts} terminal-missing stream cutoff ignores intermediate ACP usage_update and reclassifies Pier timeout (#147)", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cutoff-timeout-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "agent"), { recursive: true });
+    mkdirSync(join(dir, "verifier"), { recursive: true });
+    writeFileSync(join(dir, "agent", "plurnk.db"), "");
+    writeFileSync(join(dir, "verifier", "reward.txt"), "0.0\n");
+    writeFileSync(join(dir, "result.json"), JSON.stringify({
+        trial_name: "train-fasttext__ozrnxn6",
+        task_name: "terminal-bench/train-fasttext",
+        config: { agent: { model_name: "deepseek-ai/DeepSeek-V4.1-Flash" } },
+        exception_info: {
+            exception_type: "AgentTimeoutError",
+            exception_message: "Agent execution timed out after 3600.0 seconds",
+        },
+        started_at: "2026-12-31T09:11:44.914595Z",
+        finished_at: "2026-12-31T10:14:13.693042Z",
+    }));
+    writeFileSync(join(dir, "agent", "plurnk.json"), JSON.stringify({
+        schemaVersion: 6,
+        sessionId: "1#session1",
+        loopId: 1,
+        stopReason: "error",
+        state: "idle",
+        finalStatus: 502,
+        timedOut: false,
+        turnCount: 37,
+        wallMs: 3694228,
+        workspace: { id: 1, name: "/" },
+        session: { id: 1, name: "session1" },
+        turns: Array.from({ length: 36 }, (_, idx) => ({ turnId: idx + 1, ops: [] })),
+        usage: {
+            used: 39891,
+            size: 681574,
+            totalTokens: 821493,
+            inputTokens: 799673,
+            outputTokens: 21820,
+            thoughtTokens: 11066,
+            cachedReadTokens: 752128,
+            cachedWriteTokens: 0,
+            meta: { plurnk: { budget: { curationWeight: 33801, curationBudget: 675561, contextTokens: 39891, contextCapacity: 681574 } } },
+        },
+        problem: {
+            type: "https://problems.plurnk.xyz/client/transport/terminal-missing",
+            title: "Incomplete stream",
+            status: 502,
+            detail: "The ACP stream closed before the turn reached an idle state.",
+        },
+    }));
+    const record = readTrialDir(dir, { harness: "hlb-lite" });
+    assert.ok(record !== null);
+    assert.equal(record.outcome, "timeout");
+    assert.equal(record.status, 504);
+    assert.equal(record.reward, 0);
+    assert.equal(record.turns, 36);
+    assert.equal(record.usage, undefined);
+    assert.deepEqual(record.run, {
+        workspaceId: 1,
+        sessionId: 1,
+        loopId: 1,
+        dbPath: join(dir, "agent", "plurnk.db"),
+    });
+});
 }
 
 // ─── digest.test.ts ───
