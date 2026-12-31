@@ -6,7 +6,7 @@
   "homepage": "https://github.com/plurnk/plurnk",
   "license": "MIT",
   "logo": "logo.svg",
-  "version": "14.6.0",
+  "version": "14.7.0",
   "install": {
     "npm": {
       "package": "@plurnk/plurnk",
@@ -82,7 +82,7 @@
         "PLURNK_PROVIDERS_CONTEXT_WINDOW"
       ],
       "assumes": "the route model's context window (PLURNK_PROVIDERS_CONTEXT_WINDOW), bounding input capacity and flexing response tokens",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-providers/.env.defaults (PLURNK_PROVIDERS_CONTEXT_WINDOW)"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-providers/.env.defaults (PLURNK_PROVIDERS_CONTEXT_WINDOW)"
     },
     "output_limit": {
       "given": true,
@@ -93,7 +93,7 @@
         "PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS"
       ],
       "sends": "max_tokens capped at min(35% of context_window, max_output_tokens) and flexed down to remaining window room (floor 4,096)",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-providers/src/env.ts (PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS, PLURNK_PROVIDERS_OUTPUT_BUDGET)"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-providers/src/env.ts (PLURNK_PROVIDERS_MAX_OUTPUT_TOKENS, PLURNK_PROVIDERS_OUTPUT_BUDGET)"
     },
     "input_modalities": {
       "given": true,
@@ -104,23 +104,23 @@
         "PLURNK_PROVIDERS_PROVIDER_HLB_INPUT_MODALITIES"
       ],
       "assumes": "image input enabled via PLURNK_PROVIDERS_PROVIDER_HLB_INPUT_MODALITIES=image when the route accepts images ($if: images); omitted (text-only) otherwise",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-providers/src/env.ts (declaredInputModalities)"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-providers/src/env.ts (declaredInputModalities)"
     },
     "compaction": {
       "trigger": "none: the daemon never compacts, summarizes or folds history automatically",
       "method": "agent-authored log curation through Plurnk's own note and kill verbs over its operational log",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/ARCHITECTURE.md"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/ARCHITECTURE.md"
     },
     "effort": {
       "path": [
         "run"
       ],
       "sends": "reasoning_effort = the run's effort on every Chat Completions call (--effort <effort> and PLURNK_PROVIDERS_EFFORT)",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-providers/src/catalogProvider.ts (reasoningCapabilities)"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-providers/src/catalogProvider.ts (reasoningCapabilities)"
     },
     "sampling": {
       "sends": "no temperature, top_p or top_k unless configured; provider defaults apply as shipped",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-providers/.env.defaults"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-providers/.env.defaults"
     },
     "disabled": [
       {
@@ -171,19 +171,19 @@
     ],
     "tools": {
       "default": "Plurnk's universal mcp statement tool as shipped: read, find, edit, note, kill, work (subagents), done, and discovered local executors (sh, js, python3)",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-contracts/SPEC.md"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-contracts/SPEC.md"
     },
     "instructions": {
       "files": "AGENTS.md discovered in the workspace root, plus Plurnk's built-in operating card",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-core/SPEC.md"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-core/SPEC.md"
     },
     "permissions": {
       "mode": "plurnk --yolo --auto with PLURNK_SERVICE_PROPOSALS=accept: unattended execution automatically accepts proposals inside the sandbox",
-      "source": "https://github.com/plurnk/plurnk/blob/v14.6.0/SPEC.md"
+      "source": "https://github.com/plurnk/plurnk/blob/v14.7.0/SPEC.md"
     },
     "loop": {
       "limits": "runs until the session concludes with done (uncapped turn count by default: PLURNK_SERVICE_MAX_TURNS=-1, bounded by the sandbox wall-clock timeout)",
-      "source": "https://github.com/plurnk/plurnk-service/blob/v14.10.0/plurnk-core/.env.defaults (PLURNK_SERVICE_MAX_TURNS)"
+      "source": "https://github.com/plurnk/plurnk-service/blob/v14.11.0/plurnk-core/.env.defaults (PLURNK_SERVICE_MAX_TURNS)"
     }
   }
 }
