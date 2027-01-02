@@ -99,7 +99,7 @@ const runLoopWithParams = async (
     readonly finalStatus: number;
     readonly hitMaxTurns: boolean;
 }> => {
-    const terminated = subscribeWsEvents<TerminatedEvent>(s, "loop/terminated");
+    const terminated = subscribeWsEvents<TerminatedEvent>(s, "xyz.plurnk.loop.terminated");
     const first = await rpcCall(s.ws, rpcBaseId, "loop.run", params);
     if (first.error !== undefined) {
         throw new Error(`loop.run failed (${first.error.code}): ${first.error.message}`);
@@ -350,7 +350,7 @@ const runSingleTrial = async ({
         };
 
         try {
-            const getNotices = subscribeWsEvents<NoticeEventPayload>(s, "notice/event");
+            const getNotices = subscribeWsEvents<NoticeEventPayload>(s, "xyz.plurnk.notice.event");
             const sessionId =
                 task.kind === "collateral" && task.secondPrompt !== undefined
                     ? await namedModelSession(s.daemon, s.workspaceId, "responder")

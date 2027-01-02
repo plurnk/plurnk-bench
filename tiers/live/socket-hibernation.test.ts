@@ -198,10 +198,10 @@ test("{§tier-corpus} {§startup-admission} {§service-quiescence} {§auth-oauth
     assert.ok(cursorAfterWake1 !== null, "PlurnkAcpClient recorded _plurnk_cursor after wake #1");
 
     // Now stay completely idle: even with the recurring declarative `Task` under `hold` mode and passive WebSocket + Watch SSE open,
-    // the daemon must emit `service/hibernating` and self-exit cleanly with code 0, then stay asleep with 0 wakes!
+    // the daemon must emit `xyz.plurnk.service.hibernating` and self-exit cleanly with code 0, then stay asleep with 0 wakes!
     const firstExit = await sup.waitForExit(1, 25_000);
     assert.equal(firstExit.code, 0, "wake #1 daemon hibernated cleanly with exit code 0");
-    assert.ok(hibernatingEvents.length >= 1, "passive client observed service/hibernating telemetry before exit");
+    assert.ok(hibernatingEvents.length >= 1, "passive client observed xyz.plurnk.service.hibernating telemetry before exit");
     await pollUntil(
         () => watchSub.state,
         (state) => state === "hibernated",
