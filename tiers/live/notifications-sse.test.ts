@@ -57,7 +57,7 @@ const connectSse = async (url: string, headers: Readonly<Record<string, string>>
                     const envelope = Validator.assertDaemonNotification(
                         parsed,
                     ) as DaemonNotificationStreamEnvelope;
-                    assert.equal(envelope.event, event);
+                    assert.equal(envelope.type, event);
                     frames.push({ id, event, envelope });
                     opened.resolve();
                 }
@@ -98,7 +98,7 @@ test("{§tier-corpus} {§notifications} {§application-session-observation} live
         t.after(() => firstStream.close());
 
         await waitFor(
-            () => firstStream.frames.filter((f) => f.event === "notifications/snapshot"),
+            () => firstStream.frames.filter((f) => f.event === "xyz.plurnk.notifications.snapshot"),
             (items) => items.length === 1,
             { timeoutMs: 5_000 },
         );
@@ -106,11 +106,11 @@ test("{§tier-corpus} {§notifications} {§application-session-observation} live
         const { workspaceId } = await daemon.createWorkspace({ name: "sse-live-ws" });
         const { sessionId } = await daemon.createSession({ workspaceId, name: "worker" });
         await waitFor(
-            () => firstStream.frames.filter((f) => f.event === "session/created"),
+            () => firstStream.frames.filter((f) => f.event === "xyz.plurnk.session.created"),
             (items) => items.length === 1,
             { timeoutMs: 5_000 },
         );
-        const cursorBeforeLoop = firstStream.frames.find((f) => f.event === "session/created")!.id!;
+        const cursorBeforeLoop = firstStream.frames.find((f) => f.event === "xyz.plurnk.session.created")!.id!;
         assert.match(cursorBeforeLoop, new RegExp(`^${daemon.notificationEpoch}:\\d+$`, "u"));
 
         // Disconnect SSE client BEFORE running the real model loop!
@@ -124,7 +124,7 @@ test("{§tier-corpus} {§notifications} {§application-session-observation} live
 
         const terminated = Promise.withResolvers<{ status: number }>();
         const off = daemon.subscribeToEvents((wsId, method, params) => {
-            if (wsId === workspaceId && method === "loop/terminated" && (params as { sessionId?: number }).sessionId === sessionId) {
+            if (wsId === workspaceId && method === "xyz.plurnk.loop.terminated" && (params as { sessionId?: number }).sessionId === sessionId) {
                 terminated.resolve((params as { result: { status: number } }).result);
             }
         });
@@ -145,17 +145,17 @@ test("{§tier-corpus} {§notifications} {§application-session-observation} live
         t.after(() => replayStream.close());
 
         await waitFor(
-            () => replayStream.frames.filter((f) => f.event === "loop/terminated"),
+            () => replayStream.frames.filter((f) => f.event === "xyz.plurnk.loop.terminated"),
             (items) => items.length === 1,
             { timeoutMs: 5_000 },
         );
 
         const replayedEvents = new Set(replayStream.frames.map((f) => f.event));
-        assert.equal(replayedEvents.has("notifications/snapshot"), false, "in-window cursor replays without snapshot");
-        assert.equal(replayedEvents.has("notifications/resync"), false, "in-window cursor replays without resync");
-        assert.equal(replayedEvents.has("loop/started"), true, "replayed loop/started");
-        assert.equal(replayedEvents.has("session/replied"), true, "replayed compact session/replied");
-        assert.equal(replayedEvents.has("loop/terminated"), true, "replayed loop/terminated");
+        assert.equal(replayedEvents.has("xyz.plurnk.notifications.snapshot"), false, "in-window cursor replays without snapshot");
+        assert.equal(replayedEvents.has("xyz.plurnk.notifications.resync"), false, "in-window cursor replays without resync");
+        assert.equal(replayedEvents.has("xyz.plurnk.loop.started"), true, "replayed xyz.plurnk.loop.started");
+        assert.equal(replayedEvents.has("xyz.plurnk.session.replied"), true, "replayed compact xyz.plurnk.session.replied");
+        assert.equal(replayedEvents.has("xyz.plurnk.loop.terminated"), true, "replayed xyz.plurnk.loop.terminated");
         assert.equal(runtimeEvents.has("log/entry"), true, "log/entry stays on subscribeToRuntimeStream");
         for (const runtimeEvent of APPLICATION_RUNTIME_STREAM_EVENTS) {
             assert.equal(replayedEvents.has(runtimeEvent), false, `${runtimeEvent} never leaks onto /notifications`);

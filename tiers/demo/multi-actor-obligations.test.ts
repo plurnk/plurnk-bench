@@ -156,7 +156,7 @@ test("{§tier-corpus} {§acp-actor-directory} {§acp-actor-session} {§acp-actor
     const watchSub = client.watch({
         workspace: workspaceName,
         onNotification: (notification) => {
-            if (notification.event === "session/replied") {
+            if (notification.type === "xyz.plurnk.session.replied") {
                 repliedEvents.push(notification.data);
             }
         },
@@ -285,12 +285,12 @@ test("{§tier-corpus} {§acp-actor-directory} {§acp-actor-session} {§acp-actor
     );
     assert.equal(certEntry?.trim(), badgeCode);
 
-    // Proactive `acp://child-1` notification from `_plurnk` `#done` macro emits `session/replied` targeted strictly to `acp://child-1`
+    // Proactive `acp://child-1` notification from `_plurnk` `#done` macro emits `xyz.plurnk.session.replied` targeted strictly to `acp://child-1`
     // without leaking onto `parent-1` (`steward`) or polluting `overview().sessions`!
     const proactiveEv = await pollUntil(
         () => repliedEvents.find((ev) => ev.sessionName === "_plurnk" && ev.target === "acp://child-1") ?? null,
         (ev) => ev !== null,
-        { timeoutMs: 10_000, label: "Watch SSE received session/replied targeted to acp://child-1" },
+        { timeoutMs: 10_000, label: "Watch SSE received xyz.plurnk.session.replied targeted to acp://child-1" },
     );
     assert.ok(proactiveEv !== null);
     assert.deepEqual(

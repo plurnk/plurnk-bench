@@ -28,7 +28,7 @@ test("{§tier-corpus} {§mcp-setup} {§oauth-continuation} demo: the model sets 
     try {
         let oauthFlow: Promise<void> | undefined;
         const unsubscribe = s.daemon.subscribeToEvents((eventWorkspaceId, method, params) => {
-            if (eventWorkspaceId !== s.workspaceId || method !== "notice/event" || oauthFlow !== undefined) return;
+            if (eventWorkspaceId !== s.workspaceId || method !== "xyz.plurnk.notice.event" || oauthFlow !== undefined) return;
             const notice = (params as { notice?: { kind?: string; message?: string } }).notice;
             if (notice?.kind !== "authorization_required") return;
             oauthFlow = (async () => {
